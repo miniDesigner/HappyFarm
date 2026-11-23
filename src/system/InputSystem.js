@@ -107,9 +107,10 @@ class InputSystem {
       }
     }
 
-    // 3) 工坊区（成品可取出 / 空闲打开配方）
+    // 3) 工坊区（成品可取出 / 空闲打开配方）—— 命中区与绘制共用 layout.workshop 配置
     const ws = state.workshop;
-    if (dy >= 350 && dy <= 446) {
+    const wsLayout = getGameConfig().layout.workshop;
+    if (dy >= wsLayout.y && dy <= wsLayout.y + wsLayout.h) {
       if (ws.state === SLOT_STATE.DONE) {
         const result = state.collectProcess();
         ui.toast = { text: result.msg, remaining: 1.6 };
@@ -127,12 +128,12 @@ class InputSystem {
       return;
     }
 
-    // 4) 农场地块
+    // 4) 农场地块 —— 起点与绘制共用配置，避免坐标漂移
     const cfg = getGameConfig();
     const { cols, rows, tileSize, tileGap } = cfg.farm;
     const totalW = cols * tileSize + (cols - 1) * tileGap;
     const startX = (400 - totalW) / 2;   // 与设计分辨率保持一致
-    const startY = 82;
+    const startY = cfg.layout.farm.startY;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const x = startX + c * (tileSize + tileGap);

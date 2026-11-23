@@ -20,6 +20,7 @@ class GameState {
     this.workshop = new Workshop();
     this.offlineReport = null;     // 离线收益报告（供 UI 展示）
     this._listeners = [];          // 状态变更监听器
+    this._orderCursor = 0;         // 订单补位游标：指向下一个待补充的订单索引（D-05）
   }
 
   /**
@@ -100,6 +101,9 @@ class GameState {
     const crop = getCrop(cropId);
     if (!tile || tile.state !== TILE_STATE.EMPTY) return { ok: false, msg: '这块地不能播种' };
     if (!crop) return { ok: false, msg: '未知作物' };
+    // 等级校验下沉到逻辑层（D-04）：UI 灰显之外，绕过 UI 直接调用也被拦截
+    const lv = calcLevel(this.player.totalExp).level;
+    if (lv < crop.unlockLevel) return { ok: false, msg: `需达到 ${crop.unlockLevel} 级才能种${crop.name}` };
     if (this.player.gold < crop.seedCost) return { ok: false, msg: '金币不足' };
     this.player.gold -= crop.seedCost;
     tile.plant(cropId, crop.growTime, this.now());
@@ -184,12 +188,28 @@ class GameState {
   }
 
   /**
-   * 刷新当前可用订单（按等级筛选，取前3个）
+   * 刷新当前可用订单（按等级筛选，最多3个）
+   * @param {boolean} reset true=全量重置（初始化/升级），false=保留活跃订单并补空缺（交付后补位）
+   * @param {string|null} excludeId 补位时需要排除的订单ID（刚交付的订单，避免立刻回填）
    */
-  _refreshOrders() {
+  _refreshOrders(reset = false, excludeId = null) {
     const lv = calcLevel(this.player.totalExp).level;
     const available = getOrders().filter(o => o.unlockLevel <= lv);
-    this.player.activeOrders = available.slice(0, 3).map(o => o.id);
+    if (reset) {
+      // 升级/初始化：取当前等级下前 3 个订单
+      this.player.activeOrders = available.slice(0, 3).map(o => o.id);
+      return;
+    }
+    // 补位：保留活跃订单，从游标位置轮转扫描，取未激活且非刚交付的订单补足到 3 个
+    const kept = this.player.activeOrders.filter(id => available.some(o => o.id === id));
+    // 最多扫描 available.length 轮即可覆盖所有候选；每轮推进一个游标位
+    for (let step = 0; step < available.length && kept.length < 3; step++) {
+      const candidate = available[this._orderCursor % available.length];
+      this._orderCursor = (this._orderCursor + 1) % available.length;
+      if (candidate.id === excludeId) continue; // 跳过刚交付的订单
+      if (!kept.includes(candidate.id)) kept.push(candidate.id);
+    }
+    this.player.activeOrders = kept;
   }
 
   /**
@@ -209,9 +229,12 @@ class GameState {
     }
     this.player.gold += order.rewardGold;
     this.player.totalExp += order.rewardExp;
-    // 升级后刷新订单
+    // 交付后自动补位（D-05）：先移除已交付订单，再从已解锁池中补充新订单到满 3 个
+    this.player.activeOrders = this.player.activeOrders.filter(id => id !== orderId);
     const newLevel = calcLevel(this.player.totalExp).level;
-    if (newLevel > prevLevel) this._refreshOrders();
+    // 升级时全量重置；否则补位并排除刚交付的订单
+    if (newLevel > prevLevel) this._refreshOrders(true);
+    else this._refreshOrders(false, orderId);
     this._notify();
     return { ok: true, msg: `完成订单！+${order.rewardGold}金币 +${order.rewardExp}经验`, levelUp: newLevel > prevLevel };
   }

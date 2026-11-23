@@ -21,14 +21,35 @@ export const GAME = {
     panelBorder: '#D9A441',
     gold: '#FFC93C',
     text: '#4A3B2A',
-    textLight: '#8C7A65',
+    textLight: '#6B5B49',     // 加深：原 #8C7A65 仅 3.90:1，现 6.16:1（WCAG AA 正文达标）
     ready: '#5BD06A',
+    // 语义色 token（白字按钮底 / 状态文字，均已实测达 WCAG AA 4.5:1）
+    rewardText: '#8A6408',    // 奖励金文字 5.08:1
+    successText: '#276B35',   // 达标/满足状态文字 5.66:1
+    btnSuccess: '#2E7A3B',    // 成功按钮（交付/继续）白字 5.30:1
+    btnWarning: '#A85F00',    // 强调按钮（出售）白字 4.88:1
+    btnInfo: '#2E6FA8',       // 信息按钮（制作/等级）白字 5.31:1
+    btnDisabled: '#7A6A50',   // 禁用态按钮白字 5.24:1
   },
   farm: {
     cols: 3,
     rows: 3,
-    tileSize: 92,
+    tileSize: 88,
     tileGap: 10,
+  },
+  /**
+   * 界面布局坐标（设计分辨率 400×720 基准）
+   * 渲染系统（RenderSystem）与命中判定（InputSystem）共用此配置，
+   * 避免两处硬编码坐标不同步导致的点击错位/区块重叠问题（D-01 根因）。
+   * 垂直分配：顶部栏 10~62 / 农场 70~382 / 工坊 390~482 / 订单 490~642 / 底栏 650~710。
+   */
+  layout: {
+    topBar: { y: 10, h: 52 },
+    farm: { startY: 82, padTop: 12, padBottom: 16 },
+    workshop: { y: 390, h: 92 },
+    orderPreview: { y: 490, h: 152 },
+    bottomBar: { y: 650, h: 60 },
+    toast: { y: 570, w: 240, h: 44 },
   },
   economy: {
     initialGold: 50,

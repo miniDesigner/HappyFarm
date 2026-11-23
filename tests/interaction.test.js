@@ -1,0 +1,288 @@
+/**
+ * 交互流程自动化测试
+ *
+ * 运行：node --test tests/*.test.js
+ * 覆盖：五条核心操作流（播种/收获/加工/订单/售卖）、面板互斥与命中优先级、
+ *       D-01 布局不重叠、D-04 等级校验下沉、D-05 订单补位、D-10 热区尺寸。
+ *
+ * 原理：用 mock Canvas 上下文驱动 RenderSystem 生成交互热区（ui._xxxRects），
+ *       再直接调用 InputSystem.handleTap(dx, dy) 模拟设计坐标下的点击，
+ *       从而在不启动浏览器的情况下验证真实交互链路。
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import GameState from '../src/game/GameState.js';
+import RenderSystem from '../src/system/RenderSystem.js';
+import InputSystem from '../src/system/InputSystem.js';
+import SaveSystem from '../src/system/SaveSystem.js';
+import { getGameConfig, getCrop, getOrders } from '../src/data/ConfigLoader.js';
+import { TILE_STATE } from '../src/entity/FarmTile.js';
+import { SLOT_STATE } from '../src/entity/Workshop.js';
+
+// ============ Node 环境 polyfill ============
+const _memStore = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (_memStore.has(k) ? _memStore.get(k) : null),
+  setItem: (k, v) => _memStore.set(k, String(v)),
+  removeItem: (k) => _memStore.delete(k),
+  clear: () => _memStore.clear(),
+};
+
+/** 创建一个 mock 2D 上下文：所有绘图方法为 noop，createLinearGradient 返回可用对象 */
+function createMockCtx() {
+  const gradient = { addColorStop() {} };
+  return new Proxy({}, {
+    get(target, prop) {
+      if (prop === 'createLinearGradient' || prop === 'createRadialGradient') {
+        return () => gradient;
+      }
+      if (prop === 'measureText') return (t) => ({ width: String(t).length * 8 });
+      if (prop in target) return target[prop];
+      // 未知属性一律返回 noop 函数（绘图 API）
+      return () => {};
+    },
+    set(target, prop, value) {
+      target[prop] = value;
+      return true;
+    },
+  });
+}
+
+/** 设计分辨率 */
+const W = 400, H = 720;
+
+/** 搭建一套「状态 + 渲染 + 输入」测试台 */
+function makeHarness() {
+  SaveSystem.clear();
+  const state = new GameState();
+  state.init();
+  const ctx = createMockCtx();
+  const renderer = new RenderSystem(ctx, W, H);
+  const ui = {
+    panel: null, selectedTile: null, toast: null,
+    _bottomRects: {}, _plantRects: {}, _orderRects: {}, _sellRects: {},
+    _recipeRects: {}, _modalClose: null, _welcomeBtn: null, _orderPreviewRect: null,
+  };
+  const input = new InputSystem(state, renderer, ui);
+  // 先渲染一次以生成所有热区
+  const redraw = () => renderer.render(state, ui);
+  redraw();
+  return { state, renderer, ui, input, redraw };
+}
+
+/** 模拟点击设计坐标（先重绘确保热区为当前面板状态，点击后再重绘模拟下一帧） */
+function tap(h, x, y) {
+  h.redraw();
+  h.input.handleTap(x, y);
+  h.redraw();
+}
+
+/** 地块中心坐标 */
+function tileCenter(index) {
+  const cfg = getGameConfig();
+  const { cols, tileSize, tileGap } = cfg.farm;
+  const totalW = cols * tileSize + (cols - 1) * tileGap;
+  const startX = (W - totalW) / 2;
+  const startY = cfg.layout.farm.startY;
+  const r = Math.floor(index / cols), c = index % cols;
+  return {
+    x: startX + c * (tileSize + tileGap) + tileSize / 2,
+    y: startY + r * (tileSize + tileGap) + tileSize / 2,
+  };
+}
+
+// ============ 流程 A：播种 ============
+test('交互流程A：点击空地→播种面板→选小麦→地块进入生长', () => {
+  const h = makeHarness();
+  const p = tileCenter(0);
+  tap(h, p.x, p.y);
+  assert.equal(h.ui.panel, 'plant', '点击空地应打开播种面板');
+  assert.equal(h.ui.selectedTile, 0);
+
+  // 小麦选项中心（播种面板第一个作物行）
+  const cropRect = h.ui._plantRects.wheat;
+  assert.ok(cropRect, '小麦应可点');
+  tap(h, cropRect.x + cropRect.w / 2, cropRect.y + cropRect.h / 2);
+  assert.equal(h.state.tiles[0].state, TILE_STATE.GROWING, '播种后地块应变生长中');
+  assert.equal(h.state.tiles[0].cropId, 'wheat');
+  assert.equal(h.ui.panel, null, '播种成功后应关闭面板');
+});
+
+// ============ 流程 B：收获 ============
+test('交互流程B：成熟地块点击→收获入库→地块清空', () => {
+  const h = makeHarness();
+  h.state.plant(0, 'wheat');
+  // 前推时间使其成熟
+  h.state.tiles[0].plantedAt = h.state.now() - getCrop('wheat').growTime - 1;
+  h.state.tiles[0].refresh(h.state.now());
+  assert.equal(h.state.tiles[0].state, TILE_STATE.READY);
+
+  const p = tileCenter(0);
+  tap(h, p.x, p.y);
+  assert.ok(h.state.player.getGood('wheat') > 0, '收获应入库');
+  assert.equal(h.state.tiles[0].state, TILE_STATE.EMPTY, '收获后地块应清空');
+  assert.equal(h.ui.panel, null, '收获不应打开面板');
+});
+
+// ============ 流程 C：加工 ============
+test('交互流程C：工坊空闲→配方面板→做面包→加工中→取出成品', () => {
+  const h = makeHarness();
+  h.state.player.totalExp = 30; // 2级解锁面包
+  h.state.player.addGood('wheat', 3);
+
+  const ws = getGameConfig().layout.workshop;
+  tap(h, W / 2, ws.y + ws.h / 2); // 点工坊区
+  assert.equal(h.ui.panel, 'recipe', '空闲工坊应打开配方面板');
+
+  const rect = h.ui._recipeRects.bread;
+  assert.ok(rect, '面包配方应可点');
+  tap(h, rect.x + rect.w / 2, rect.y + rect.h / 2);
+  assert.equal(h.state.workshop.state, SLOT_STATE.PROCESSING, '应进入加工中');
+  assert.equal(h.ui.panel, null, '开始加工后应关闭面板');
+
+  // 前推时间使加工完成，再点工坊取出
+  h.state.workshop.startedAt = h.state.now() - 100;
+  h.state.workshop.refresh(h.state.now());
+  assert.equal(h.state.workshop.state, SLOT_STATE.DONE);
+  tap(h, W / 2, ws.y + ws.h / 2);
+  assert.equal(h.state.workshop.state, SLOT_STATE.IDLE, '取出后工坊应空闲');
+  assert.equal(h.state.player.getGood('bread'), 1, '成品应入库');
+});
+
+// ============ 流程 D：订单 ============
+test('交互流程D：订单速览卡→订单面板→交付→奖励入账且自动补位', () => {
+  const h = makeHarness();
+  h.state.player.addGood('wheat', 4);
+
+  const rp = h.ui._orderPreviewRect;
+  assert.ok(rp, '订单速览卡应有热区');
+  tap(h, rp.x + rp.w / 2, rp.y + rp.h / 2);
+  assert.equal(h.ui.panel, 'orders', '点击速览卡应打开订单面板');
+
+  const rect = h.ui._orderRects.o1;
+  assert.ok(rect, '早餐订单应可交付');
+  const goldBefore = h.state.player.gold;
+  tap(h, rect.x + rect.w / 2, rect.y + rect.h / 2);
+  assert.ok(h.state.player.gold > goldBefore, '交付应获得金币');
+  assert.ok(!h.state.player.activeOrders.includes('o1'), '已交付订单应移出活跃列表且不被立刻回填');
+
+  // 补位应维持在当前等级可用订单上限（1 级仅 o1/o2 两个订单，排除已交付的 o1 后剩 o2）
+  const lv = h.state.getLevelInfo().level;
+  const availableCount = getOrders().filter(o => o.unlockLevel <= lv).length;
+  assert.ok(h.state.player.activeOrders.length <= availableCount, '活跃订单数不应超过当前等级可用订单数');
+});
+
+// ============ 流程 E：售卖 ============
+test('交互流程E：底部仓库→仓库面板→出售→商品变金币', () => {
+  const h = makeHarness();
+  h.state.player.addGood('carrot', 3);
+
+  const inv = h.ui._bottomRects.inventory;
+  tap(h, inv.x + inv.w / 2, inv.y + inv.h / 2);
+  assert.equal(h.ui.panel, 'inventory', '点击底部仓库应打开仓库面板');
+
+  const rect = h.ui._sellRects.carrot;
+  assert.ok(rect, '胡萝卜应有出售热区');
+  const goldBefore = h.state.player.gold;
+  tap(h, rect.x + rect.w / 2, rect.y + rect.h / 2);
+  assert.equal(h.state.player.getGood('carrot'), 0, '商品应被售出');
+  assert.ok(h.state.player.gold > goldBefore, '售卖应获得金币');
+});
+
+// ============ 面板互斥与命中优先级 ============
+test('命中优先级：面板打开时点击面板外不穿透', () => {
+  const h = makeHarness();
+  // 打开仓库面板
+  const inv = h.ui._bottomRects.inventory;
+  tap(h, inv.x + inv.w / 2, inv.y + inv.h / 2);
+  assert.equal(h.ui.panel, 'inventory');
+
+  // 点击农场区域（面板遮罩下），不应改变 panel 也不应播种
+  const p = tileCenter(0);
+  tap(h, p.x, p.y);
+  assert.equal(h.ui.panel, 'inventory', '面板打开时点击外部不应切换面板');
+  assert.equal(h.state.tiles[0].state, TILE_STATE.EMPTY, '不应穿透播种');
+});
+
+test('命中优先级：面板内点击关闭按钮可关闭面板', () => {
+  const h = makeHarness();
+  const inv = h.ui._bottomRects.inventory;
+  tap(h, inv.x + inv.w / 2, inv.y + inv.h / 2);
+  assert.equal(h.ui.panel, 'inventory');
+
+  // 面板打开时底部栏被弹窗遮挡，应通过关闭按钮关闭（这是当前设计的预期行为）
+  const close = h.ui._modalClose;
+  assert.ok(close, '关闭按钮应有热区');
+  tap(h, close.x + close.w / 2, close.y + close.h / 2);
+  assert.equal(h.ui.panel, null, '点击关闭按钮应关闭面板');
+});
+
+// ============ D-01 布局不重叠 ============
+test('D-01：第三行地块与工坊区不再重叠', () => {
+  const cfg = getGameConfig();
+  const { rows, tileSize, tileGap } = cfg.farm;
+  const startY = cfg.layout.farm.startY;
+  const thirdRowBottom = startY + (rows - 1) * (tileSize + tileGap) + tileSize;
+  const wsTop = cfg.layout.workshop.y;
+  assert.ok(thirdRowBottom < wsTop, `第三行地块底部 ${thirdRowBottom} 应小于工坊顶部 ${wsTop}`);
+
+  // 点击第三行地块中心应命中地块（打开播种面板），而非工坊
+  const h = makeHarness();
+  const p = tileCenter(6); // 第三行第一块
+  tap(h, p.x, p.y);
+  assert.equal(h.ui.panel, 'plant', '第三行地块点击应命中地块');
+});
+
+// ============ D-04 等级校验下沉 ============
+test('D-04：未解锁作物即使绕过UI直接调用也被拦截', () => {
+  const h = makeHarness();
+  h.state.player.gold = 999;
+  const r = h.state.plant(0, 'corn'); // 玉米需3级
+  assert.equal(r.ok, false, '逻辑层应拒绝未解锁作物');
+  assert.match(r.msg, /3 级/);
+  assert.equal(h.state.tiles[0].state, TILE_STATE.EMPTY, '地块应保持空置');
+});
+
+test('D-05 补充：订单充足时交付后补满 3 个且不回填已交付订单', () => {
+  const h = makeHarness();
+  h.state.player.totalExp = 500; // 5级，全部 5 个订单可用
+  h.state._refreshOrders(true);  // 重置为前 3 个
+  assert.equal(h.state.player.activeOrders.length, 3);
+
+  const firstId = h.state.player.activeOrders[0];
+  h.state.player.addGood('wheat', 4);
+  h.state.player.addGood('carrot', 4);
+  h.state.player.addGood('bread', 2);
+
+  // 直接调用逻辑层交付第一个订单
+  const r = h.state.completeOrder(firstId);
+  assert.equal(r.ok, true, '订单应可交付');
+  assert.ok(!h.state.player.activeOrders.includes(firstId), '已交付订单不应回填');
+  assert.equal(h.state.player.activeOrders.length, 3, '订单充足时应补满 3 个');
+});
+
+// ============ D-10 触摸热区尺寸 ============
+test('D-10：关键按钮热区高度均 ≥44px', () => {
+  const h = makeHarness();
+  h.state.player.addGood('wheat', 3);
+  h.state.player.totalExp = 30;
+
+  // 关闭按钮（打开播种面板）
+  const p = tileCenter(0);
+  tap(h, p.x, p.y);
+  assert.ok(h.ui._modalClose, '播种面板应有关闭热区');
+  assert.ok(h.ui._modalClose.h >= 44, '关闭按钮热区应 ≥44px');
+
+  // 关闭播种面板，再打开配方面板
+  const close = h.ui._modalClose;
+  tap(h, close.x + close.w / 2, close.y + close.h / 2);
+  assert.equal(h.ui.panel, null);
+  const ws = getGameConfig().layout.workshop;
+  tap(h, W / 2, ws.y + ws.h / 2);
+  assert.equal(h.ui.panel, 'recipe', '应打开配方面板');
+  const recipeRect = h.ui._recipeRects.bread;
+  assert.ok(recipeRect, '面包配方应有制作热区');
+  assert.ok(recipeRect.h >= 44, '制作按钮热区应 ≥44px');
+});
