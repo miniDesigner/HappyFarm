@@ -10,14 +10,19 @@
 import Player from '../entity/Player.js';
 import FarmTile, { TILE_STATE } from '../entity/FarmTile.js';
 import Workshop, { SLOT_STATE } from '../entity/Workshop.js';
+import AnimalHabitat, { HABITAT_STATE } from '../entity/AnimalHabitat.js';
 import SaveSystem from '../system/SaveSystem.js';
-import { getGameConfig, getCrop, getRecipe, getOrders, getLevels, calcLevel } from '../data/ConfigLoader.js';
+import {
+  getGameConfig, getCrop, getRecipe, getOrders, getLevels, calcLevel,
+  getAnimal, getGood,
+} from '../data/ConfigLoader.js';
 
 class GameState {
   constructor() {
     this.player = new Player();
     this.tiles = [];
     this.workshop = new Workshop();
+    this.habitats = [];            // 动物舍槽位（阶段三养殖系统）
     this.offlineReport = null;     // 离线收益报告（供 UI 展示）
     this._listeners = [];          // 状态变更监听器
     this._orderCursor = 0;         // 订单补位游标：指向下一个待补充的订单索引（D-05）
@@ -29,14 +34,18 @@ class GameState {
   init() {
     const cfg = getGameConfig();
     const save = SaveSystem.load();
+    const habitatCount = cfg.animalHabitatSlots || 3;
     if (save && save.player) {
       // 恢复存档
       this.player = Player.fromJSON(save.player);
       this.tiles = (save.tiles || []).map((t, i) => FarmTile.fromJSON(t, i));
       this.workshop = Workshop.fromJSON(save.workshop);
-      // 补齐地块数量（防止配置变更后地块不足）
+      // 恢复动物舍（旧存档无此字段时补空槽，保证向后兼容）
+      this.habitats = (save.habitats || []).map((h, i) => AnimalHabitat.fromJSON(h, i));
+      // 补齐地块/动物舍数量（防止配置变更后数量不足）
       const total = cfg.farm.cols * cfg.farm.rows;
       while (this.tiles.length < total) this.tiles.push(new FarmTile(this.tiles.length));
+      while (this.habitats.length < habitatCount) this.habitats.push(new AnimalHabitat(this.habitats.length));
       this._applyOffline(save.savedAt || this.player.lastSaveAt);
     } else {
       // 新游戏
@@ -44,6 +53,7 @@ class GameState {
       this.player.diamonds = cfg.economy.initialDiamonds;
       const total = cfg.farm.cols * cfg.farm.rows;
       for (let i = 0; i < total; i++) this.tiles.push(new FarmTile(i));
+      for (let i = 0; i < habitatCount; i++) this.habitats.push(new AnimalHabitat(i));
       this._refreshOrders();
     }
     this._refreshAll();
@@ -72,7 +82,14 @@ class GameState {
     const beforeWs = this.workshop.state;
     this.workshop.refresh(now);
     if (beforeWs === SLOT_STATE.PROCESSING && this.workshop.state === SLOT_STATE.DONE) readyWorkshop = true;
-    this.offlineReport = (readyCrops > 0 || readyWorkshop) ? { readyCrops, readyWorkshop, capped, seconds } : null;
+    let readyAnimals = 0;
+    (this.habitats || []).forEach(h => {
+      const before = h.state;
+      h.refresh(now);
+      if (before === HABITAT_STATE.PRODUCING && h.state === HABITAT_STATE.READY) readyAnimals++;
+    });
+    this.offlineReport = (readyCrops > 0 || readyWorkshop || readyAnimals > 0)
+      ? { readyCrops, readyWorkshop, readyAnimals, capped, seconds } : null;
   }
 
   /**
@@ -83,11 +100,12 @@ class GameState {
     return Math.floor(Date.now() / 1000);
   }
 
-  /** 刷新所有地块与工坊状态 */
+  /** 刷新所有地块、工坊与动物舍状态 */
   _refreshAll() {
     const now = this.now();
     this.tiles.forEach(t => t.refresh(now));
     this.workshop.refresh(now);
+    (this.habitats || []).forEach(h => h.refresh(now));
   }
 
   /**
@@ -185,6 +203,79 @@ class GameState {
     this.player.totalExp += getRecipe(result.good)?.exp || 0;
     this._notify();
     return { ok: true, msg: `取出成品 ×${result.amount}` };
+  }
+
+  // ===== 阶段三：养殖系统（GDD 4.3） =====
+
+  /**
+   * 建造动物舍
+   * @param {number} slotIndex 槽位索引
+   * @param {string} animalId 动物类型ID
+   * @returns {{ok:boolean, msg:string}}
+   */
+  buildHabitat(slotIndex, animalId) {
+    const h = this.habitats[slotIndex];
+    const animal = getAnimal(animalId);
+    if (!h) return { ok: false, msg: '动物舍槽位不存在' };
+    if (h.state !== HABITAT_STATE.EMPTY) return { ok: false, msg: '该槽位已建造' };
+    if (!animal) return { ok: false, msg: '未知动物' };
+    const lv = calcLevel(this.player.totalExp).level;
+    if (lv < animal.unlockLevel) return { ok: false, msg: `需达到 ${animal.unlockLevel} 级才能建造${animal.name}` };
+    if (this.player.gold < animal.buildCost) return { ok: false, msg: '金币不足，无法建造' };
+    this.player.gold -= animal.buildCost;
+    h.build(animalId, animal.produceTime, this.now());
+    this._notify();
+    return { ok: true, msg: `建造了${animal.name}` };
+  }
+
+  /**
+   * 喂养动物（开始生产）
+   * @param {number} slotIndex 槽位索引
+   * @returns {{ok:boolean, msg:string}}
+   */
+  feedHabitat(slotIndex) {
+    const h = this.habitats[slotIndex];
+    if (!h || h.state !== HABITAT_STATE.IDLE) return { ok: false, msg: '该动物舍现在不能喂养' };
+    const animal = getAnimal(h.animalId);
+    if (!animal) return { ok: false, msg: '未知动物' };
+    if (this.player.gold < animal.feedCost) return { ok: false, msg: '金币不足，无法喂养' };
+    this.player.gold -= animal.feedCost;
+    h.feed(this.now());
+    this._notify();
+    return { ok: true, msg: `喂养了${animal.animal}，开始产出${animal.productName}` };
+  }
+
+  /**
+   * 收取动物产物
+   * @param {number} slotIndex 槽位索引
+   * @returns {{ok:boolean, msg:string}}
+   */
+  collectHabitat(slotIndex) {
+    const h = this.habitats[slotIndex];
+    if (!h || h.state !== HABITAT_STATE.READY) return { ok: false, msg: '还没有产物可收取' };
+    const animal = getAnimal(h.animalId);
+    this.player.addGood(animal.product, animal.yield);
+    this.player.totalExp += animal.exp;
+    if (!h.collect()) return { ok: false, msg: '收取失败' };
+    this._notify();
+    return { ok: true, msg: `收取${animal.productName}×${animal.yield}` };
+  }
+
+  /**
+   * 获取动物舍视图列表（含配置与进度，供 UI 展示）
+   */
+  getHabitatViews() {
+    const now = this.now();
+    return this.habitats.map(h => {
+      const animal = h.animalId ? getAnimal(h.animalId) : null;
+      return {
+        index: h.index,
+        state: h.state,
+        animal,
+        progress: h.progress(now),
+        goodName: animal ? (getGood(animal.product)?.name || animal.productName) : '',
+      };
+    });
   }
 
   /**

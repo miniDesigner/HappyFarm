@@ -18,6 +18,7 @@ import RenderSystem from '../src/system/RenderSystem.js';
 import InputSystem from '../src/system/InputSystem.js';
 import SaveSystem from '../src/system/SaveSystem.js';
 import { getGameConfig, getCrop, getOrders } from '../src/data/ConfigLoader.js';
+import { isoParams, gridToScreen } from '../src/utils/iso.js';
 import { TILE_STATE } from '../src/entity/FarmTile.js';
 import { SLOT_STATE } from '../src/entity/Workshop.js';
 
@@ -79,18 +80,13 @@ function tap(h, x, y) {
   h.redraw();
 }
 
-/** 地块中心坐标 */
+/** 地块中心坐标（2.5D 等距投影，与渲染/命中共用 iso 工具） */
 function tileCenter(index) {
   const cfg = getGameConfig();
-  const { cols, tileSize, tileGap } = cfg.farm;
-  const totalW = cols * tileSize + (cols - 1) * tileGap;
-  const startX = (W - totalW) / 2;
-  const startY = cfg.layout.farm.startY;
+  const { cols } = cfg.farm;
+  const p = isoParams(cfg.iso);
   const r = Math.floor(index / cols), c = index % cols;
-  return {
-    x: startX + c * (tileSize + tileGap) + tileSize / 2,
-    y: startY + r * (tileSize + tileGap) + tileSize / 2,
-  };
+  return gridToScreen(c, r, p);
 }
 
 // ============ 流程 A：播种 ============
@@ -261,6 +257,76 @@ test('D-05 补充：订单充足时交付后补满 3 个且不回填已交付订
   assert.equal(r.ok, true, '订单应可交付');
   assert.ok(!h.state.player.activeOrders.includes(firstId), '已交付订单不应回填');
   assert.equal(h.state.player.activeOrders.length, 3, '订单充足时应补满 3 个');
+});
+
+// ============ 阶段三：养殖系统完整流程 ============
+test('养殖流程：底部牧场→建造鸡舍→喂养→产出→收取入库', () => {
+  const h = makeHarness();
+  h.state.player.gold = 500;
+  h.state.player.totalExp = 30; // 2级解锁鸡舍
+
+  // 打开牧场面板
+  const ranchBtn = h.ui._bottomRects.ranch;
+  assert.ok(ranchBtn, '底部应有牧场按钮');
+  tap(h, ranchBtn.x + ranchBtn.w / 2, ranchBtn.y + ranchBtn.h / 2);
+  assert.equal(h.ui.panel, 'ranch', '点击牧场按钮应打开牧场面板');
+
+  // 槽位0点击建造
+  let slot0 = h.ui._habitatRects[0];
+  assert.ok(slot0 && slot0.action === 'build', '空槽位应有建造按钮');
+  tap(h, slot0.x + slot0.w / 2, slot0.y + slot0.h / 2);
+  assert.equal(h.ui.panel, 'build', '应打开建造面板');
+
+  // 选择鸡舍
+  const chickenRect = h.ui._buildRects.chicken;
+  assert.ok(chickenRect, '鸡舍应可建造');
+  const goldBeforeBuild = h.state.player.gold;
+  tap(h, chickenRect.x + chickenRect.w / 2, chickenRect.y + chickenRect.h / 2);
+  assert.equal(h.ui.panel, 'ranch', '建造成功应返回牧场面板');
+  assert.ok(h.state.player.gold < goldBeforeBuild, '建造应消耗金币');
+  assert.equal(h.state.habitats[0].animalId, 'chicken');
+
+  // 喂养
+  slot0 = h.ui._habitatRects[0];
+  assert.ok(slot0 && slot0.action === 'feed', '已建造槽位应显示喂养按钮');
+  tap(h, slot0.x + slot0.w / 2, slot0.y + slot0.h / 2);
+  assert.equal(h.state.habitats[0].state, 'producing', '喂养后应进入生产中');
+
+  // 前推时间使产出完成
+  h.state.habitats[0].producedAt = h.state.now() - 100;
+  h.state.habitats[0].refresh(h.state.now());
+  assert.equal(h.state.habitats[0].state, 'ready', '时间到应可收取');
+
+  // 收取（前推时间后先重绘刷新热区，真实游戏由 rAF 每帧完成）
+  h.redraw();
+  slot0 = h.ui._habitatRects[0];
+  assert.ok(slot0 && slot0.action === 'collect', '成熟槽位应显示收取按钮');
+  tap(h, slot0.x + slot0.w / 2, slot0.y + slot0.h / 2);
+  assert.ok(h.state.player.getGood('egg') > 0, '收取应入库鸡蛋');
+  assert.equal(h.state.habitats[0].state, 'idle', '收取后应回到待喂养状态');
+});
+
+test('养殖：建筑面板关闭返回牧场而非主界面', () => {
+  const h = makeHarness();
+  h.state.player.gold = 500;
+  h.state.player.totalExp = 30;
+  const ranchBtn = h.ui._bottomRects.ranch;
+  tap(h, ranchBtn.x + ranchBtn.w / 2, ranchBtn.y + ranchBtn.h / 2);
+  const slot0 = h.ui._habitatRects[0];
+  tap(h, slot0.x + slot0.w / 2, slot0.y + slot0.h / 2);
+  assert.equal(h.ui.panel, 'build');
+  const close = h.ui._modalClose;
+  tap(h, close.x + close.w / 2, close.y + close.h / 2);
+  assert.equal(h.ui.panel, 'ranch', '建造面板关闭应返回牧场面板');
+});
+
+test('养殖：未解锁动物无法建造', () => {
+  const h = makeHarness();
+  h.state.player.gold = 9999; // 钱够但等级不够
+  const r = h.state.buildHabitat(0, 'cow'); // 牛需4级
+  assert.equal(r.ok, false, '逻辑层应拒绝未解锁动物');
+  assert.match(r.msg, /4 级/);
+  assert.equal(h.state.habitats[0].state, 'empty');
 });
 
 // ============ D-10 触摸热区尺寸 ============

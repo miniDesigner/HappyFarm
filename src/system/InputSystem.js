@@ -10,6 +10,7 @@ import { pointInRect } from '../utils/draw.js';
 import { TILE_STATE } from '../entity/FarmTile.js';
 import { SLOT_STATE } from '../entity/Workshop.js';
 import { getGameConfig, getCrop, getRecipe } from '../data/ConfigLoader.js';
+import { isoParams, hitTile } from '../utils/iso.js';
 
 class InputSystem {
   /**
@@ -97,6 +98,40 @@ class InputSystem {
       }
       return;
     }
+    if (ui.panel === 'ranch') {
+      if (ui._modalClose && pointInRect(dx, dy, ui._modalClose.x, ui._modalClose.y, ui._modalClose.w, ui._modalClose.h)) {
+        ui.panel = null; return;
+      }
+      for (const [slotStr, rect] of Object.entries(ui._habitatRects || {})) {
+        if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
+          const slot = Number(slotStr);
+          if (rect.action === 'build') {
+            ui.selectedHabitat = slot;
+            ui.panel = 'build';
+          } else {
+            const result = rect.action === 'collect'
+              ? state.collectHabitat(slot) : state.feedHabitat(slot);
+            ui.toast = { text: result.msg, remaining: 1.6 };
+          }
+          return;
+        }
+      }
+      return;
+    }
+    if (ui.panel === 'build') {
+      if (ui._modalClose && pointInRect(dx, dy, ui._modalClose.x, ui._modalClose.y, ui._modalClose.w, ui._modalClose.h)) {
+        ui.panel = 'ranch'; return;
+      }
+      for (const [animalId, rect] of Object.entries(ui._buildRects || {})) {
+        if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
+          const result = state.buildHabitat(ui.selectedHabitat, animalId);
+          ui.toast = { text: result.msg, remaining: 1.6 };
+          if (result.ok) ui.panel = 'ranch';
+          return;
+        }
+      }
+      return;
+    }
 
     // 2) 底部功能栏
     for (const [btnId, rect] of Object.entries(ui._bottomRects || {})) {
@@ -128,33 +163,24 @@ class InputSystem {
       return;
     }
 
-    // 4) 农场地块 —— 起点与绘制共用配置，避免坐标漂移
+    // 4) 农场地块 —— 2.5D 等距菱形命中，投影参数与绘制共用（GDD 9.1 斜俯视）
     const cfg = getGameConfig();
-    const { cols, rows, tileSize, tileGap } = cfg.farm;
-    const totalW = cols * tileSize + (cols - 1) * tileGap;
-    const startX = (400 - totalW) / 2;   // 与设计分辨率保持一致
-    const startY = cfg.layout.farm.startY;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const x = startX + c * (tileSize + tileGap);
-        const y = startY + r * (tileSize + tileGap);
-        if (pointInRect(dx, dy, x, y, tileSize, tileSize)) {
-          const idx = r * cols + c;
-          const tile = state.tiles[idx];
-          if (!tile) return;
-          if (tile.state === TILE_STATE.EMPTY) {
-            ui.selectedTile = idx;
-            ui.panel = 'plant';
-          } else if (tile.state === TILE_STATE.READY) {
-            const result = state.harvest(idx);
-            ui.toast = { text: result.msg, remaining: result.crit ? 2.2 : 1.4 };
-          } else {
-            const crop = getCrop(tile.cropId);
-            const pct = Math.floor(tile.progress(state.now()) * 100);
-            ui.toast = { text: `${crop?.name || '作物'}生长中 ${pct}%`, remaining: 1.2 };
-          }
-          return;
-        }
+    const { cols, rows } = cfg.farm;
+    const p = isoParams(cfg.iso);
+    const idx = hitTile(dx, dy, cols, rows, p);
+    if (idx !== null) {
+      const tile = state.tiles[idx];
+      if (!tile) return;
+      if (tile.state === TILE_STATE.EMPTY) {
+        ui.selectedTile = idx;
+        ui.panel = 'plant';
+      } else if (tile.state === TILE_STATE.READY) {
+        const result = state.harvest(idx);
+        ui.toast = { text: result.msg, remaining: result.crit ? 2.2 : 1.4 };
+      } else {
+        const crop = getCrop(tile.cropId);
+        const pct = Math.floor(tile.progress(state.now()) * 100);
+        ui.toast = { text: `${crop?.name || '作物'}生长中 ${pct}%`, remaining: 1.2 };
       }
     }
   }

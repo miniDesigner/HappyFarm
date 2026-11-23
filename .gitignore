@@ -25,3 +25,6 @@ project.private.config.json
 # 浏览器自动化临时产物
 .playwright-cli/
 *.png
+
+# WorkBuddy 工作日志（本地记忆，非项目交付物）
+.workbuddy/

@@ -5,7 +5,9 @@
  * 离线收益：关闭游戏期间作物按真实时间继续生长，回来后一次性结算成熟。
  */
 
-const SAVE_KEY = 'happfarm_save_v1';
+// 修正历史拼写错误 happfarm → happyfarm（D-08），同时保留旧 key 读取做迁移
+const SAVE_KEY = 'happyfarm_save_v1';
+const LEGACY_SAVE_KEY = 'happfarm_save_v1';
 
 class SaveSystem {
   /**
@@ -19,6 +21,7 @@ class SaveSystem {
       player: state.player.toJSON(),
       tiles: state.tiles.map(t => t.toJSON()),
       workshop: state.workshop ? state.workshop.toJSON() : null,
+      habitats: state.habitats ? state.habitats.map(h => h.toJSON()) : [],
     };
     const data = JSON.stringify(payload);
     if (typeof wx !== 'undefined' && wx.setStorageSync) {
@@ -36,8 +39,17 @@ class SaveSystem {
     let data = null;
     if (typeof wx !== 'undefined' && wx.getStorageSync) {
       data = wx.getStorageSync(SAVE_KEY);
+      // 迁移：新 key 为空时尝试旧 key（D-08 拼写修复）
+      if (!data && wx.getStorageSync(LEGACY_SAVE_KEY)) {
+        data = wx.getStorageSync(LEGACY_SAVE_KEY);
+        this._migrateLegacy();
+      }
     } else {
       data = localStorage.getItem(SAVE_KEY);
+      if (!data && localStorage.getItem(LEGACY_SAVE_KEY)) {
+        data = localStorage.getItem(LEGACY_SAVE_KEY);
+        this._migrateLegacy();
+      }
     }
     if (!data) return null;
     try {
@@ -48,14 +60,31 @@ class SaveSystem {
     }
   }
 
+  /** 将旧 key 存档迁移到新 key，并删除旧 key */
+  static _migrateLegacy() {
+    let raw = null;
+    if (typeof wx !== 'undefined' && wx.getStorageSync) {
+      raw = wx.getStorageSync(LEGACY_SAVE_KEY);
+      wx.setStorageSync(SAVE_KEY, raw);
+      wx.removeStorageSync(LEGACY_SAVE_KEY);
+    } else {
+      raw = localStorage.getItem(LEGACY_SAVE_KEY);
+      localStorage.setItem(SAVE_KEY, raw);
+      localStorage.removeItem(LEGACY_SAVE_KEY);
+    }
+    console.info('[SaveSystem] 已迁移旧存档 key →', SAVE_KEY);
+  }
+
   /**
    * 清除存档（用于测试/重开）
    */
   static clear() {
     if (typeof wx !== 'undefined' && wx.removeStorageSync) {
       wx.removeStorageSync(SAVE_KEY);
+      wx.removeStorageSync(LEGACY_SAVE_KEY);
     } else {
       localStorage.removeItem(SAVE_KEY);
+      localStorage.removeItem(LEGACY_SAVE_KEY);
     }
   }
 

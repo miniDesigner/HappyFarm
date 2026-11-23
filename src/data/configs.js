@@ -34,8 +34,19 @@ export const GAME = {
   farm: {
     cols: 3,
     rows: 3,
-    tileSize: 88,
+    tileSize: 88,   // 保留：面板/测试基准尺寸（2.5D 下由 iso 参数接管绘制）
     tileGap: 10,
+  },
+  /**
+   * 2.5D 等距投影参数（GDD 9.1「45° 俯视斜角」）
+   * 渲染与点击命中共用（utils/iso.js），修改此处即可整体缩放/平移场景。
+   */
+  iso: {
+    originX: 200,
+    originY: 172,
+    halfW: 54,
+    halfH: 28,
+    depth: 13,
   },
   /**
    * 界面布局坐标（设计分辨率 400×720 基准）
@@ -56,6 +67,7 @@ export const GAME = {
     initialDiamonds: 10,
     offlineCapHours: 8,
   },
+  animalHabitatSlots: 3,   // 初始动物舍槽位数（阶段三养殖系统）
   animation: {
     harvestPopDuration: 350,
     growWobblePeriod: 1200,
@@ -102,6 +114,32 @@ export const RECIPES = {
   },
 };
 
+/**
+ * 动物舍配置（阶段三养殖系统，GDD 4.3）
+ * feedCost: 每次喂养消耗的金币；product: 产物商品ID；produceTime: 生产时长（秒）
+ * 动物按 GDD 表缩放为 Demo 时长（便于快速验证闭环）。
+ */
+export const ANIMALS = {
+  chicken: {
+    id: 'chicken', name: '鸡舍', animal: '小鸡', unlockLevel: 2,
+    buildCost: 60, feedCost: 2, product: 'egg', productName: '鸡蛋',
+    produceTime: 18, yield: 2, sellPrice: 6, exp: 3,
+    color: '#FFF3D6', accent: '#F4A93B',
+  },
+  cow: {
+    id: 'cow', name: '牛棚', animal: '奶牛', unlockLevel: 4,
+    buildCost: 140, feedCost: 5, product: 'milk', productName: '牛奶',
+    produceTime: 35, yield: 2, sellPrice: 14, exp: 6,
+    color: '#F5F5F0', accent: '#8C7A65',
+  },
+  sheep: {
+    id: 'sheep', name: '羊圈', animal: '绵羊', unlockLevel: 5,
+    buildCost: 220, feedCost: 8, product: 'wool', productName: '羊毛',
+    produceTime: 50, yield: 2, sellPrice: 22, exp: 9,
+    color: '#FFFDF5', accent: '#D9C9A8',
+  },
+};
+
 /** 商品元信息（名称 + 颜色），用于仓库/订单显示 */
 export const GOODS = {
   wheat: { name: '小麦', color: '#F5C542' },
@@ -109,6 +147,9 @@ export const GOODS = {
   corn: { name: '玉米', color: '#FFD84D' },
   bread: { name: '面包', color: '#D9A05B' },
   carrotcake: { name: '胡萝卜蛋糕', color: '#E8923A' },
+  egg: { name: '鸡蛋', color: '#FFF3D6' },
+  milk: { name: '牛奶', color: '#EAF2FA' },
+  wool: { name: '羊毛', color: '#F5EFE2' },
 };
 
 /**

@@ -10,11 +10,14 @@
 
 import { TILE_STATE } from '../entity/FarmTile.js';
 import { SLOT_STATE } from '../entity/Workshop.js';
-import { getGameConfig, getCrop, getCrops, getGood, getRecipes, getLevels } from '../data/ConfigLoader.js';
+import { HABITAT_STATE } from '../entity/AnimalHabitat.js';
+import { getGameConfig, getCrop, getCrops, getGood, getRecipes, getLevels, getAnimals } from '../data/ConfigLoader.js';
 import {
   fillRoundRect, strokeRoundRect, fillCircle, drawText,
-  drawProgressBar, pointInRect,
+  drawProgressBar, pointInRect, fillDiamond, strokeDiamond,
+  fillSoilBlock, drawIsoCrop,
 } from '../utils/draw.js';
+import { isoParams, gridToScreen, drawOrder } from '../utils/iso.js';
 
 // 设计分辨率
 const DESIGN_W = 400;
@@ -95,6 +98,9 @@ class RenderSystem {
     if (ui.panel === 'plant') this._drawPlantPanel(ctx, state, ui);
     // 工坊配方弹窗
     if (ui.panel === 'recipe') this._drawRecipePanel(ctx, state, ui);
+    // 牧场面板 / 建造动物舍面板（阶段三）
+    if (ui.panel === 'ranch') this._drawRanchPanel(ctx, state, ui);
+    if (ui.panel === 'build') this._drawBuildPanel(ctx, state, ui);
     // 提示 Toast
     if (ui.toast) this._drawToast(ctx, ui.toast);
     // 离线欢迎回来
@@ -157,93 +163,107 @@ class RenderSystem {
     drawText(ctx, String(value), x + 8, y, { size: 15, color: '#4A3B2A', weight: 'bold' });
   }
 
-  /** 绘制农场 3×3 地块 */
+  /** 绘制 2.5D 农场（等距菱形地块阵列，画家算法保证遮挡正确） */
   _drawFarm(ctx, state, ui) {
     const cfg = getGameConfig();
-    const { cols, rows, tileSize, tileGap } = cfg.farm;
-    const { startY, padTop, padBottom } = cfg.layout.farm;
-    const totalW = cols * tileSize + (cols - 1) * tileGap;
-    const totalH = rows * tileSize + (rows - 1) * tileGap;
-    const startX = (DESIGN_W - totalW) / 2;
+    const { cols, rows } = cfg.farm;
+    const p = isoParams(cfg.iso);
     const now = state.now();
 
-    // 农场底板（草地圆角面板），内边距来自配置
-    fillRoundRect(ctx, startX - 16, startY - padTop, totalW + 32, totalH + padTop + padBottom, 20, '#6BA838');
-    fillRoundRect(ctx, startX - 10, startY - padTop + 6, totalW + 20, totalH + padTop + padBottom - 12, 16, '#79BB46');
+    // 草地平台：大菱形 + 厚度侧壁，营造"悬浮田园"立体地基
+    const center = gridToScreen((cols - 1) / 2, (rows - 1) / 2, p);
+    const platHW = p.halfW * (cols + 0.9);
+    const platHH = p.halfH * (rows + 0.9);
+    fillDiamond(ctx, center.x, center.y + 18, platHW * 0.97, platHH * 0.97, 'rgba(30,58,18,0.18)'); // 地面投影
+    this._drawGrassPlatform(ctx, center.x, center.y, platHW, platHH, 14);
 
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const idx = r * cols + c;
-        const tile = state.tiles[idx];
-        if (!tile) continue;
-        const x = startX + c * (tileSize + tileGap);
-        const y = startY + r * (tileSize + tileGap);
-        this._drawTile(ctx, tile, x, y, tileSize, now, ui);
-      }
+    // 按深度顺序绘制地块（后排先画，前排后画覆盖）
+    ui._tileCenters = ui._tileCenters || {};
+    for (const { col, row, idx } of drawOrder(cols, rows)) {
+      const tile = state.tiles[idx];
+      if (!tile) continue;
+      const { x, y } = gridToScreen(col, row, p);
+      ui._tileCenters[idx] = { x, y };
+      this._drawTile(ctx, tile, x, y, p, now, ui);
     }
   }
 
-  /** 绘制单块地 */
-  _drawTile(ctx, tile, x, y, size, now, ui) {
-    const colors = getGameConfig().colors;
-    // 土壤底
-    fillRoundRect(ctx, x, y, size, size, 10, colors.soil);
-    // 耕地纹理
-    ctx.strokeStyle = colors.soilWet;
-    ctx.lineWidth = 2;
-    for (let i = 1; i < 4; i++) {
+  /** 绘制草地平台（2.5D 地基：顶面菱形 + 侧壁 + 边缘草皮） */
+  _drawGrassPlatform(ctx, cx, cy, hw, hh, depth) {
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, cy);
+    ctx.lineTo(cx, cy + hh);
+    ctx.lineTo(cx, cy + hh + depth);
+    ctx.lineTo(cx - hw, cy + depth);
+    ctx.closePath();
+    ctx.fillStyle = '#5B8F2E';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx + hw, cy);
+    ctx.lineTo(cx, cy + hh);
+    ctx.lineTo(cx, cy + hh + depth);
+    ctx.lineTo(cx + hw, cy + depth);
+    ctx.closePath();
+    ctx.fillStyle = '#6BA838';
+    ctx.fill();
+    fillDiamond(ctx, cx, cy, hw, hh, '#8FD14F');
+    // 顶面草皮纹理（稀疏短草）
+    ctx.strokeStyle = 'rgba(90,150,50,0.5)';
+    ctx.lineWidth = 1.5;
+    const tufts = [[-0.6, -0.1], [-0.2, 0.35], [0.35, -0.3], [0.55, 0.25], [0, -0.5], [-0.45, 0.4]];
+    for (const [rx, ry] of tufts) {
+      const tx = cx + rx * hw, ty = cy + ry * hh;
       ctx.beginPath();
-      ctx.moveTo(x + 8, y + (size / 4) * i);
-      ctx.lineTo(x + size - 8, y + (size / 4) * i);
+      ctx.moveTo(tx - 3, ty + 2); ctx.lineTo(tx, ty - 4); ctx.lineTo(tx + 3, ty + 2);
+      ctx.stroke();
+    }
+    strokeDiamond(ctx, cx, cy, hw, hh, '#A4E06A', 2);
+  }
+
+  /** 绘制单块 2.5D 地块（立体土块 + 站立作物 + 状态标识） */
+  _drawTile(ctx, tile, x, y, p, now, ui) {
+    const colors = getGameConfig().colors;
+    const soilTop = tile.state === TILE_STATE.EMPTY ? '#9A6B3F' : colors.soil;
+    // 立体土块
+    fillSoilBlock(ctx, x, y, p.halfW - 3, p.halfH - 2, p.depth, {
+      top: soilTop,
+      left: '#6E4420',
+      right: '#7C4F26',
+      edge: 'rgba(70,40,15,0.5)',
+    });
+    // 顶面耕地纹理（沿等距方向的浅沟）
+    ctx.strokeStyle = 'rgba(80,48,20,0.45)';
+    ctx.lineWidth = 1.5;
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(x - p.halfW * 0.55 + i * 10, y - p.halfH * 0.28);
+      ctx.lineTo(x + p.halfW * 0.12 + i * 10, y + p.halfH * 0.42);
       ctx.stroke();
     }
 
     if (tile.state === TILE_STATE.EMPTY) {
-      // 空地：显示"+"号
-      fillCircle(ctx, x + size / 2, y + size / 2, 18, 'rgba(255,255,255,0.35)');
-      drawText(ctx, '+', x + size / 2, y + size / 2, { size: 26, color: '#FFF', weight: 'bold' });
+      // 空地：悬浮的半透明"+"提示
+      fillCircle(ctx, x, y - 2, 16, 'rgba(255,255,255,0.32)');
+      drawText(ctx, '+', x, y - 3, { size: 22, color: '#FFF', weight: 'bold' });
     } else {
       const crop = getCrop(tile.cropId);
       const progress = tile.progress(now);
-      this._drawCrop(ctx, crop, x + size / 2, y + size, size, progress, tile.state);
-      // 生长进度条（生长中）
+      let stage = 0;
+      if (progress >= 1 || tile.state === TILE_STATE.READY) stage = 2;
+      else if (progress >= 0.5) stage = 1;
+      const plantH = 16 + 34 * Math.min(1, progress + 0.15);
+      drawIsoCrop(ctx, x, y + 2, crop?.stageColors[stage] || '#8FD14F', plantH, stage, tile.cropId);
+
+      // 生长进度条（浮在地块上方）
       if (tile.state === TILE_STATE.GROWING) {
-        drawProgressBar(ctx, x + 8, y + size - 12, size - 16, 7, progress, 'rgba(0,0,0,0.25)', '#7ED957');
+        drawProgressBar(ctx, x - 24, y - p.halfH - 16, 48, 6, progress, 'rgba(0,0,0,0.3)', '#7ED957');
       }
-      // 成熟光效 + 对角标
+      // 成熟角标（右上角悬浮）
       if (tile.state === TILE_STATE.READY) {
-        strokeRoundRect(ctx, x + 2, y + 2, size - 4, size - 4, 9, '#FFE066', 3);
-        fillCircle(ctx, x + size - 14, y + 14, 12, colors.btnSuccess);
-        drawText(ctx, '✓', x + size - 14, y + 14, { size: 14, color: '#FFF', weight: 'bold' });
+        strokeDiamond(ctx, x, y, p.halfW - 2, p.halfH - 1, '#FFE066', 2.5);
+        fillCircle(ctx, x + p.halfW - 6, y - p.halfH + 2, 11, colors.btnSuccess);
+        drawText(ctx, '✓', x + p.halfW - 6, y - p.halfH + 2, { size: 13, color: '#FFF', weight: 'bold' });
       }
-    }
-  }
-
-  /** 绘制作物（按生长阶段） */
-  _drawCrop(ctx, crop, baseX, baseY, size, progress, state) {
-    if (!crop) return;
-    let stage = 0;
-    if (progress >= 1 || state === TILE_STATE.READY) stage = 2;
-    else if (progress >= 0.5) stage = 1;
-    const color = crop.stageColors[stage];
-    const h = (size * 0.5) * (0.35 + 0.65 * progress); // 高度随生长增长
-
-    // 茎
-    ctx.strokeStyle = '#4E9E3A';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(baseX, baseY - 8);
-    ctx.lineTo(baseX, baseY - 8 - h);
-    ctx.stroke();
-    // 叶子
-    fillCircle(ctx, baseX - 10, baseY - 8 - h * 0.55, 8, '#5CB346');
-    fillCircle(ctx, baseX + 10, baseY - 8 - h * 0.6, 8, '#5CB346');
-    // 果实/主体
-    const r = stage === 2 ? 14 : (stage === 1 ? 10 : 6);
-    fillCircle(ctx, baseX, baseY - 8 - h, r, color);
-    // 成熟高光
-    if (stage === 2) {
-      fillCircle(ctx, baseX - 4, baseY - 12 - h, 4, 'rgba(255,255,255,0.5)');
     }
   }
 
@@ -319,6 +339,7 @@ class RenderSystem {
       { id: 'inventory', icon: '📦', label: '仓库' },
       { id: 'orders', icon: '📋', label: '订单' },
       { id: 'recipe', icon: '🔨', label: '加工' },
+      { id: 'ranch', icon: '🐄', label: '牧场' },
     ];
     const btnW = (DESIGN_W - 40) / buttons.length;
     buttons.forEach((b, i) => {
@@ -456,6 +477,114 @@ class RenderSystem {
     ui._modalClose = { x: DESIGN_W / 2 - 50, y: py + ph - 48, w: 100, h: 44 };
   }
 
+  /** 牧场面板：展示动物舍槽位（2.5D 动物舍 + 状态操作） */
+  _drawRanchPanel(ctx, state, ui) {
+    const colors = getGameConfig().colors;
+    this._drawModalBg(ctx);
+    const pw = DESIGN_W - 32, ph = 470, px = 16, py = (DESIGN_H - ph) / 2;
+    fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
+    strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
+    drawText(ctx, '🐄 我的牧场', DESIGN_W / 2, py + 28, { size: 18, color: colors.text, weight: 'bold' });
+
+    const views = state.getHabitatViews();
+    ui._habitatRects = {};
+    const cardH = 96, gap = 8;
+    const listTop = py + 48;
+    views.forEach((v, i) => {
+      const cx = px + 14, cy = listTop + i * (cardH + gap), cw = pw - 28;
+      fillRoundRect(ctx, cx, cy, cw, cardH, 14, v.state === HABITAT_STATE.EMPTY ? '#EFE9DC' : '#F8EFD8');
+
+      if (v.state === HABITAT_STATE.EMPTY) {
+        // 空槽位：显示建造入口
+        drawText(ctx, `空地 ${i + 1}`, cx + 62, cy + 34, { size: 14, color: colors.textLight, align: 'left', weight: 'bold' });
+        drawText(ctx, '建造动物舍 →', cx + 62, cy + 58, { size: 12, color: colors.textLight, align: 'left' });
+        const btn = { x: cx + cw - 92, y: cy + 26, w: 80, h: 44 };
+        fillRoundRect(ctx, btn.x, btn.y, btn.w, btn.h, 10, colors.btnInfo);
+        drawText(ctx, '建造', btn.x + btn.w / 2, btn.y + btn.h / 2, { size: 14, color: '#FFF', weight: 'bold' });
+        ui._habitatRects[i] = { ...btn, action: 'build' };
+      } else {
+        // 已建造：2.5D 动物舍图标 + 状态
+        this._drawAnimalShed(ctx, cx + 48, cy + 56, v.animal, v.state);
+        drawText(ctx, v.animal.name, cx + 92, cy + 24, { size: 14, color: colors.text, align: 'left', weight: 'bold' });
+        drawText(ctx, `产 ${v.animal.productName}×${v.animal.yield} · 售${v.animal.sellPrice}`, cx + 92, cy + 44, {
+          size: 11, color: colors.textLight, align: 'left',
+        });
+
+        if (v.state === HABITAT_STATE.IDLE) {
+          drawText(ctx, '饥饿 · 待喂养', cx + 92, cy + 64, { size: 11, color: colors.btnWarning, align: 'left' });
+        } else if (v.state === HABITAT_STATE.PRODUCING) {
+          drawProgressBar(ctx, cx + 92, cy + 62, cw - 200, 8, v.progress, '#E8DCC0', colors.btnWarning);
+        } else if (v.state === HABITAT_STATE.READY) {
+          drawText(ctx, `✅ ${v.goodName} 可收取`, cx + 92, cy + 64, { size: 11, color: colors.successText, align: 'left' });
+        }
+        const btn = { x: cx + cw - 92, y: cy + 26, w: 80, h: 44 };
+        const canAct = v.state === HABITAT_STATE.IDLE || v.state === HABITAT_STATE.READY;
+        fillRoundRect(ctx, btn.x, btn.y, btn.w, btn.h, 10, canAct ? colors.btnSuccess : colors.btnDisabled);
+        drawText(ctx, v.state === HABITAT_STATE.READY ? '收取' : (v.state === HABITAT_STATE.IDLE ? '喂养' : '生产中'),
+          btn.x + btn.w / 2, btn.y + btn.h / 2, { size: 13, color: '#FFF', weight: 'bold' });
+        if (canAct) ui._habitatRects[i] = { ...btn, action: v.state === HABITAT_STATE.READY ? 'collect' : 'feed' };
+      }
+    });
+    drawText(ctx, '✕ 关闭', DESIGN_W / 2, py + ph - 16, { size: 13, color: colors.textLight });
+    ui._modalClose = { x: DESIGN_W / 2 - 50, y: py + ph - 46, w: 100, h: 44 };
+  }
+
+  /** 绘制 2.5D 动物舍小屋（等距屋顶 + 主体 + 动物剪影） */
+  _drawAnimalShed(ctx, x, y, animal, state) {
+    if (!animal) return;
+    const c = animal.color, a = animal.accent;
+    // 地面投影
+    ctx.save(); ctx.globalAlpha = 0.18;
+    fillDiamond(ctx, x, y + 16, 30, 14, '#000');
+    ctx.restore();
+    // 墙体（2.5D 立方体正面 + 侧面）
+    fillRoundRect(ctx, x - 24, y - 12, 48, 30, 4, c);
+    ctx.fillStyle = 'rgba(0,0,0,0.10)';
+    ctx.fillRect(x + 12, y - 12, 12, 30);
+    // 屋顶（三角形坡顶）
+    ctx.beginPath();
+    ctx.moveTo(x - 30, y - 12);
+    ctx.lineTo(x, y - 34);
+    ctx.lineTo(x + 30, y - 12);
+    ctx.closePath();
+    ctx.fillStyle = a;
+    ctx.fill();
+    // 门洞
+    fillRoundRect(ctx, x - 7, y + 2, 14, 16, 3, '#7A5230');
+    // 动物剪影（成熟时可收取显示）
+    if (state === HABITAT_STATE.READY) {
+      fillCircle(ctx, x - 24, y + 12, 6, a);
+      fillCircle(ctx, x + 24, y + 12, 6, a);
+    }
+  }
+
+  /** 建造动物舍面板（选择要建造的动物） */
+  _drawBuildPanel(ctx, state, ui) {
+    const colors = getGameConfig().colors;
+    this._drawModalBg(ctx);
+    const pw = DESIGN_W - 48, ph = 320, px = 24, py = (DESIGN_H - ph) / 2;
+    fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
+    strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
+    drawText(ctx, '选择要建造的动物舍', DESIGN_W / 2, py + 30, { size: 17, color: colors.text, weight: 'bold' });
+
+    const animals = getAnimals();
+    const lv = state.getLevelInfo().level;
+    ui._buildRects = {};
+    Object.values(animals).forEach((a, i) => {
+      const cx = px + 16, cy = py + 52 + i * 74, cw = pw - 32, ch = 66;
+      const locked = lv < a.unlockLevel;
+      fillRoundRect(ctx, cx, cy, cw, ch, 12, locked ? '#E8E2D5' : '#F5E6C0');
+      this._drawAnimalShed(ctx, cx + 34, cy + 40, a, HABITAT_STATE.IDLE);
+      drawText(ctx, `${a.name}（${a.animal}）`, cx + 66, cy + 18, { size: 14, color: colors.text, align: 'left', weight: 'bold' });
+      const sub = locked ? `🔒 ${a.unlockLevel}级解锁`
+        : `建造${a.buildCost}金 · 喂${a.feedCost}金 · 产${a.productName}×${a.yield}`;
+      drawText(ctx, sub, cx + 66, cy + 40, { size: 10.5, color: colors.textLight, align: 'left' });
+      if (!locked) ui._buildRects[a.id] = { x: cx, y: cy, w: cw, h: ch };
+    });
+    drawText(ctx, '✕ 关闭', DESIGN_W / 2, py + ph - 18, { size: 13, color: colors.textLight });
+    ui._modalClose = { x: DESIGN_W / 2 - 50, y: py + ph - 48, w: 100, h: 44 };
+  }
+
   /** 离线欢迎回来面板 */
   _drawWelcomePanel(ctx, state, ui) {
     this._drawModalBg(ctx);
@@ -468,7 +597,8 @@ class RenderSystem {
       drawText(ctx, '离线期间农场也在成长：', DESIGN_W / 2, py + 80, { size: 13, color: getGameConfig().colors.textLight });
       if (r.readyCrops > 0) drawText(ctx, `🌾 ${r.readyCrops} 块作物成熟了`, DESIGN_W / 2, py + 110, { size: 15, color: '#5BA838' });
       if (r.readyWorkshop) drawText(ctx, '🔨 工坊成品已做好', DESIGN_W / 2, py + 135, { size: 15, color: '#5BA838' });
-      if (r.capped) drawText(ctx, '（离线收益已按8小时上限结算）', DESIGN_W / 2, py + 160, { size: 11, color: getGameConfig().colors.textLight });
+      if (r.readyAnimals > 0) drawText(ctx, `🐄 ${r.readyAnimals} 个动物舍有产物`, DESIGN_W / 2, py + 157, { size: 15, color: '#5BA838' });
+      if (r.capped) drawText(ctx, '（离线收益已按8小时上限结算）', DESIGN_W / 2, py + 180, { size: 11, color: getGameConfig().colors.textLight });
     } else {
       drawText(ctx, '农场一切安好，快来看看吧！', DESIGN_W / 2, py + 110, { size: 14, color: getGameConfig().colors.textLight });
     }

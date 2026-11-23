@@ -6,7 +6,7 @@
  * 当前配置源为 configs.js（ES 模块，微信与浏览器均原生支持）。
  */
 
-import { GAME, CROPS, RECIPES, GOODS, ORDERS, LEVELS } from './configs.js';
+import { GAME, CROPS, RECIPES, GOODS, ORDERS, LEVELS, ANIMALS } from './configs.js';
 
 /** 全局游戏配置 */
 export function getGameConfig() { return GAME; }
@@ -28,6 +28,12 @@ export function getGoods() { return GOODS; }
 
 /** 指定商品 */
 export function getGood(goodId) { return GOODS[goodId] || null; }
+
+/** 全部动物舍配置 */
+export function getAnimals() { return ANIMALS; }
+
+/** 指定动物舍配置 */
+export function getAnimal(animalId) { return ANIMALS[animalId] || null; }
 
 /** 全部订单 */
 export function getOrders() { return ORDERS; }
@@ -63,4 +69,5 @@ export function calcLevel(totalExp) {
 export default {
   getGameConfig, getCrops, getCrop, getRecipes, getRecipe,
   getGoods, getGood, getOrders, getLevels, calcLevel,
+  getAnimals, getAnimal,
 };
