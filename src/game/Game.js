@@ -38,7 +38,11 @@ class Game {
       _sellRects: {},
       _recipeRects: {},
       _modalClose: null,
+      _modalRect: null,
       _welcomeBtn: null,
+      _orderPreviewRect: null,
+      _habitatRects: {},
+      _buildRects: {},
     };
 
     this.input = new InputSystem(this.state, this.renderer, this.ui);

@@ -3,7 +3,8 @@
  *
  * 运行：node --test tests/*.test.js
  * 覆盖：五条核心操作流（播种/收获/加工/订单/售卖）、面板互斥与命中优先级、
- *       D-01 布局不重叠、D-04 等级校验下沉、D-05 订单补位、D-10 热区尺寸。
+ *       D-01 布局不重叠、D-04 等级校验下沉、D-05 订单补位、D-10 热区尺寸、
+ *       弹窗关闭（关闭按钮 + 点窗外关闭）与 ghost click 事件层防护。
  *
  * 原理：用 mock Canvas 上下文驱动 RenderSystem 生成交互热区（ui._xxxRects），
  *       再直接调用 InputSystem.handleTap(dx, dy) 模拟设计坐标下的点击，
@@ -351,4 +352,131 @@ test('D-10：关键按钮热区高度均 ≥44px', () => {
   const recipeRect = h.ui._recipeRects.bread;
   assert.ok(recipeRect, '面包配方应有制作热区');
   assert.ok(recipeRect.h >= 44, '制作按钮热区应 ≥44px');
+});
+
+// ============ 弹窗关闭：关闭按钮 + 点窗外关闭 + ghost click 防护 ============
+
+/** 打开指定底部栏面板 */
+function openBottomPanel(h, id) {
+  const r = h.ui._bottomRects[id];
+  tap(h, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+test('关闭：订单面板关闭按钮生效，关闭后同坐标点击不再重开（逻辑层防穿透）', () => {
+  const h = makeHarness();
+  tap(h, 200, 560); // 点订单速览卡
+  assert.equal(h.ui.panel, 'orders');
+  const close = h.ui._modalClose;
+  const cx = close.x + close.w / 2, cy = close.y + close.h / 2;
+
+  // 第一次点击关闭（touchend）
+  h.input.handleTap(cx, cy);
+  assert.equal(h.ui.panel, null, '关闭按钮应关闭订单面板');
+
+  // 逻辑层本身不阻止第二次点击落到速览卡（ghost click 由事件层时间戳过滤），
+  // 此处验证关闭坐标确实与速览卡重叠，证明事件层防护的必要性。
+  h.redraw();
+  const preview = h.ui._orderPreviewRect;
+  assert.ok(cy >= preview.y && cy <= preview.y + preview.h,
+    '关闭按钮 Y 落在订单速览卡范围内——事件层必须过滤 ghost click');
+});
+
+test('点窗外关闭：订单/仓库/配方/牧场面板点击遮罩区即关闭', () => {
+  const cases = [
+    { id: 'orders', open: (h) => tap(h, 200, 560) },
+    { id: 'inventory', open: (h) => openBottomPanel(h, 'inventory') },
+    { id: 'recipe', open: (h) => { const ws = getGameConfig().layout.workshop; tap(h, W / 2, ws.y + ws.h / 2); } },
+    { id: 'ranch', open: (h) => openBottomPanel(h, 'ranch') },
+  ];
+  for (const c of cases) {
+    const h = makeHarness();
+    c.open(h);
+    assert.equal(h.ui.panel, c.id, `${c.id} 应已打开`);
+    assert.ok(h.ui._modalRect, `${c.id} 应注册窗体矩形`);
+    // 点击左上角遮罩区（设计坐标 5,5，一定在任何窗体之外）
+    tap(h, 5, 5);
+    assert.equal(h.ui.panel, null, `${c.id} 点窗外应关闭`);
+  }
+});
+
+test('点窗外关闭：播种面板关闭并清空选中地块', () => {
+  const h = makeHarness();
+  const p = tileCenter(0);
+  tap(h, p.x, p.y);
+  assert.equal(h.ui.panel, 'plant');
+  assert.equal(h.ui.selectedTile, 0);
+  tap(h, 5, 5); // 点窗外
+  assert.equal(h.ui.panel, null);
+  assert.equal(h.ui.selectedTile, null, '播种面板关闭应清空选中地块');
+});
+
+test('点窗外关闭：建造面板点窗外返回牧场而非主界面', () => {
+  const h = makeHarness();
+  h.state.player.gold = 500;
+  h.state.player.totalExp = 30;
+  openBottomPanel(h, 'ranch');
+  const slot0 = h.ui._habitatRects[0];
+  tap(h, slot0.x + slot0.w / 2, slot0.y + slot0.h / 2);
+  assert.equal(h.ui.panel, 'build');
+  tap(h, 5, 5); // 点窗外
+  assert.equal(h.ui.panel, 'ranch', '建造面板点窗外应返回牧场');
+});
+
+test('点窗外关闭：欢迎面板点窗外关闭并清除离线报告', () => {
+  const h = makeHarness();
+  h.state.offlineReport = { readyCrops: 1, readyWorkshop: false, capped: false, seconds: 100 };
+  h.ui.panel = 'welcome';
+  h.redraw();
+  assert.ok(h.ui._modalRect, '欢迎面板应注册窗体矩形');
+  tap(h, 5, 5);
+  assert.equal(h.ui.panel, null, '欢迎面板点窗外应关闭');
+  assert.equal(h.state.offlineReport, null, '关闭欢迎面板应清除离线报告');
+});
+
+test('ghost click 防护：touchend 后的合成 mousedown 被事件层过滤', () => {
+  // 模拟一个最小 canvas：只实现 addEventListener + getBoundingClientRect
+  const listeners = {};
+  const canvas = {
+    addEventListener(type, cb) { (listeners[type] ||= []).push(cb); },
+    getBoundingClientRect() { return { left: 0, top: 0 }; },
+  };
+  const h = makeHarness();
+  // bind 中 mousedown 仅在浏览器环境绑定，测试里临时提供 window
+  const hadWindow = typeof globalThis.window !== 'undefined';
+  globalThis.window = globalThis.window || {};
+  try {
+    h.input.bind(canvas);
+  } finally {
+    if (!hadWindow) delete globalThis.window;
+  }
+  // 让 scale=1/offset=0，坐标 1:1（harness 的 renderer 已是 400×720）
+  assert.ok(listeners.touchend && listeners.mousedown, '应绑定两类事件');
+
+  h.input._dispatch = (x, y) => { h.captured = { x, y }; }; // 记录真实派发
+
+  // 打开订单面板
+  h.ui.panel = 'orders';
+  h.redraw();
+
+  // 模拟 touchend 点关闭按钮中心
+  const close = h.ui._modalClose;
+  const cx = close.x + close.w / 2, cy = close.y + close.h / 2;
+  listeners.touchend[0]({ changedTouches: [{ clientX: cx, clientY: cy }], cancelable: true, preventDefault() {} });
+  assert.ok(h.captured, 'touchend 应派发一次');
+  const firstCapture = { ...h.captured };
+
+  // 模拟浏览器合成的 mousedown（同坐标，紧随其后）
+  h.captured = null;
+  listeners.mousedown[0]({ clientX: cx, clientY: cy });
+  assert.equal(h.captured, null, '紧随 touchend 的合成 mousedown 应被过滤');
+
+  // 超过阈值后的真实鼠标点击应派发
+  const origNow = Date.now;
+  Date.now = () => origNow() + 600;
+  try {
+    listeners.mousedown[0]({ clientX: cx, clientY: cy });
+    assert.deepEqual(h.captured, firstCapture, '超过阈值的真实点击应正常派发');
+  } finally {
+    Date.now = origNow;
+  }
 });

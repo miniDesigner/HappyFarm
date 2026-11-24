@@ -366,6 +366,7 @@ class RenderSystem {
   _drawPlantPanel(ctx, state, ui) {
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 48, ph = 300, px = 24, py = (DESIGN_H - ph) / 2;
+    ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
     strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
     drawText(ctx, '选择要种的作物', DESIGN_W / 2, py + 30, { size: 18, color: '#4A3B2A', weight: 'bold' });
@@ -393,6 +394,7 @@ class RenderSystem {
     const colors = getGameConfig().colors;
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 32, ph = 420, px = 16, py = (DESIGN_H - ph) / 2;
+    ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
     strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
     drawText(ctx, '📋 农场订单', DESIGN_W / 2, py + 28, { size: 18, color: '#4A3B2A', weight: 'bold' });
@@ -422,6 +424,7 @@ class RenderSystem {
     const colors = getGameConfig().colors;
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 32, ph = 400, px = 16, py = (DESIGN_H - ph) / 2;
+    ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
     strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
     drawText(ctx, '📦 我的仓库', DESIGN_W / 2, py + 28, { size: 18, color: '#4A3B2A', weight: 'bold' });
@@ -453,6 +456,7 @@ class RenderSystem {
     const colors = getGameConfig().colors;
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 32, ph = 340, px = 16, py = (DESIGN_H - ph) / 2;
+    ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
     strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
     drawText(ctx, '🔨 选择加工配方', DESIGN_W / 2, py + 28, { size: 18, color: '#4A3B2A', weight: 'bold' });
@@ -482,6 +486,7 @@ class RenderSystem {
     const colors = getGameConfig().colors;
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 32, ph = 470, px = 16, py = (DESIGN_H - ph) / 2;
+    ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
     strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
     drawText(ctx, '🐄 我的牧场', DESIGN_W / 2, py + 28, { size: 18, color: colors.text, weight: 'bold' });
@@ -563,6 +568,7 @@ class RenderSystem {
     const colors = getGameConfig().colors;
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 48, ph = 320, px = 24, py = (DESIGN_H - ph) / 2;
+    ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
     strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
     drawText(ctx, '选择要建造的动物舍', DESIGN_W / 2, py + 30, { size: 17, color: colors.text, weight: 'bold' });
@@ -589,6 +595,7 @@ class RenderSystem {
   _drawWelcomePanel(ctx, state, ui) {
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 56, ph = 220, px = 28, py = (DESIGN_H - ph) / 2;
+    ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
     strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
     drawText(ctx, '🌤 欢迎回来！', DESIGN_W / 2, py + 40, { size: 20, color: '#4A3B2A', weight: 'bold' });

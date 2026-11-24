@@ -25,6 +25,26 @@ class InputSystem {
   }
 
   /**
+   * 关闭当前顶层面板（统一收口，集中处理各面板的附带清理）
+   * - build 是 ranch 的子面板，关闭后回到 ranch
+   * - plant 需清空选中地块
+   * - welcome 需清除离线报告
+   */
+  _closeTopPanel() {
+    const ui = this.ui;
+    const panel = ui.panel;
+    ui.panel = null;
+    if (panel === 'build') {
+      ui.panel = 'ranch';
+      ui.selectedHabitat = null;
+    } else if (panel === 'plant') {
+      ui.selectedTile = null;
+    } else if (panel === 'welcome') {
+      this.state.offlineReport = null;
+    }
+  }
+
+  /**
    * 处理点击（设计坐标）
    * @param {number} dx 设计坐标X
    * @param {number} dy 设计坐标Y
@@ -33,35 +53,42 @@ class InputSystem {
     const ui = this.ui;
     const state = this.state;
 
-    // 有 Toast 时点击不穿透
-    // 1) 弹窗面板优先处理
+    // ===== 1) 弹窗面板：统一关闭判定 =====
+    // 关闭规则（所有面板一致，含欢迎面板）：
+    //   · 点击「✕ 关闭」按钮 → 关闭当前面板
+    //   · 点击窗体矩形外的遮罩区域 → 关闭当前面板
+    // build 是 ranch 的子面板，关闭时返回 ranch；welcome 关闭时清除离线报告。
+    // 注意：关闭判定必须先于业务热区，否则同一次点击可能穿透到底层元素
+    // （历史 bug：订单关闭坐标与订单速览卡重叠，ghost click 导致关了又开）。
+    if (ui.panel) {
+      const onCloseBtn = ui._modalClose
+        && pointInRect(dx, dy, ui._modalClose.x, ui._modalClose.y, ui._modalClose.w, ui._modalClose.h);
+      const mr = ui._modalRect;
+      const outsideModal = mr && !pointInRect(dx, dy, mr.x, mr.y, mr.w, mr.h);
+      if (onCloseBtn || outsideModal) {
+        this._closeTopPanel();
+        return;
+      }
+    }
+
     if (ui.panel === 'welcome') {
       if (ui._welcomeBtn && pointInRect(dx, dy, ui._welcomeBtn.x, ui._welcomeBtn.y, ui._welcomeBtn.w, ui._welcomeBtn.h)) {
-        ui.panel = null;
-        state.offlineReport = null;
+        this._closeTopPanel();
       }
       return;
     }
     if (ui.panel === 'plant') {
-      // 关闭按钮
-      if (ui._modalClose && pointInRect(dx, dy, ui._modalClose.x, ui._modalClose.y, ui._modalClose.w, ui._modalClose.h)) {
-        ui.panel = null; ui.selectedTile = null; return;
-      }
-      // 作物选择
       for (const [cropId, rect] of Object.entries(ui._plantRects || {})) {
         if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
           const result = state.plant(ui.selectedTile, cropId);
           ui.toast = { text: result.msg, remaining: 1.6 };
-          if (result.ok) ui.panel = null;
+          if (result.ok) this._closeTopPanel();
           return;
         }
       }
       return; // 弹窗内点击不穿透
     }
     if (ui.panel === 'orders') {
-      if (ui._modalClose && pointInRect(dx, dy, ui._modalClose.x, ui._modalClose.y, ui._modalClose.w, ui._modalClose.h)) {
-        ui.panel = null; return;
-      }
       for (const [orderId, rect] of Object.entries(ui._orderRects || {})) {
         if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
           const result = state.completeOrder(orderId);
@@ -72,9 +99,6 @@ class InputSystem {
       return;
     }
     if (ui.panel === 'inventory') {
-      if (ui._modalClose && pointInRect(dx, dy, ui._modalClose.x, ui._modalClose.y, ui._modalClose.w, ui._modalClose.h)) {
-        ui.panel = null; return;
-      }
       for (const [goodId, rect] of Object.entries(ui._sellRects || {})) {
         if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
           const result = state.sell(goodId);
@@ -85,23 +109,17 @@ class InputSystem {
       return;
     }
     if (ui.panel === 'recipe') {
-      if (ui._modalClose && pointInRect(dx, dy, ui._modalClose.x, ui._modalClose.y, ui._modalClose.w, ui._modalClose.h)) {
-        ui.panel = null; return;
-      }
       for (const [recipeId, rect] of Object.entries(ui._recipeRects || {})) {
         if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
           const result = state.startProcess(recipeId);
           ui.toast = { text: result.msg, remaining: 1.6 };
-          if (result.ok) ui.panel = null;
+          if (result.ok) this._closeTopPanel();
           return;
         }
       }
       return;
     }
     if (ui.panel === 'ranch') {
-      if (ui._modalClose && pointInRect(dx, dy, ui._modalClose.x, ui._modalClose.y, ui._modalClose.w, ui._modalClose.h)) {
-        ui.panel = null; return;
-      }
       for (const [slotStr, rect] of Object.entries(ui._habitatRects || {})) {
         if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
           const slot = Number(slotStr);
@@ -119,9 +137,6 @@ class InputSystem {
       return;
     }
     if (ui.panel === 'build') {
-      if (ui._modalClose && pointInRect(dx, dy, ui._modalClose.x, ui._modalClose.y, ui._modalClose.w, ui._modalClose.h)) {
-        ui.panel = 'ranch'; return;
-      }
       for (const [animalId, rect] of Object.entries(ui._buildRects || {})) {
         if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
           const result = state.buildHabitat(ui.selectedHabitat, animalId);
@@ -195,11 +210,21 @@ class InputSystem {
       return this.renderer.screenToDesign(clientX - rect.left, clientY - rect.top);
     };
 
+    // Ghost click 防护：触摸设备 touchend 后浏览器约 300ms 内会合成一次 mousedown。
+    // 若两次都派发，会出现「关面板→合成点击落到速览卡→面板又打开」的假性失效。
+    // 记录最近一次真实触摸的时间，mousedown 若紧随其后则判定为合成事件并丢弃。
+    let lastTouchAt = 0;
+    const GHOST_CLICK_WINDOW = 500; // ms
+    this._dispatch = (clientX, clientY) => {
+      const p = toDesign(clientX, clientY);
+      this.handleTap(p.x, p.y);
+    };
+
     // 鼠标点击（浏览器预览）
     if (typeof window !== 'undefined') {
       canvas.addEventListener('mousedown', (e) => {
-        const p = toDesign(e.clientX, e.clientY);
-        this.handleTap(p.x, p.y);
+        if (Date.now() - lastTouchAt < GHOST_CLICK_WINDOW) return; // 丢弃触摸合成的点击
+        this._dispatch(e.clientX, e.clientY);
       });
     }
 
@@ -207,8 +232,12 @@ class InputSystem {
     canvas.addEventListener('touchend', (e) => {
       const touch = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
       if (!touch) return;
-      const p = toDesign(touch.clientX, touch.clientY);
-      this.handleTap(p.x, p.y);
+      lastTouchAt = Date.now();
+      // 阻止浏览器默认行为，进一步抑制合成 mousedown（微信环境 cancelable 可能为 false，做兼容判断）
+      if (typeof e.preventDefault === 'function' && e.cancelable !== false) {
+        e.preventDefault();
+      }
+      this._dispatch(touch.clientX, touch.clientY);
     });
   }
 }
