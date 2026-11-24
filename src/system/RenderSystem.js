@@ -13,9 +13,9 @@ import { SLOT_STATE } from '../entity/Workshop.js';
 import { HABITAT_STATE } from '../entity/AnimalHabitat.js';
 import { getGameConfig, getCrop, getCrops, getGood, getRecipes, getLevels, getAnimals } from '../data/ConfigLoader.js';
 import {
-  fillRoundRect, strokeRoundRect, fillCircle, drawText,
+  fillRoundRect, strokeRoundRect, fillCircle, drawText, drawTextOutlined,
   drawProgressBar, pointInRect, fillDiamond, strokeDiamond,
-  fillSoilBlock, drawIsoCrop,
+  fillSoilBlock, drawIsoCrop, fillWoodPanel,
 } from '../utils/draw.js';
 import { isoParams, gridToScreen, drawOrder } from '../utils/iso.js';
 
@@ -80,7 +80,7 @@ class RenderSystem {
 
     const colors = getGameConfig().colors;
     // 天空渐变背景
-    this._drawBackground(ctx, colors);
+    this._drawBackground(ctx, colors, ui);
     // 顶部资源栏
     this._drawTopBar(ctx, state);
     // 农场场景
@@ -106,23 +106,30 @@ class RenderSystem {
     else ui._toastRect = null;
     // 离线欢迎回来
     if (ui.panel === 'welcome') this._drawWelcomePanel(ctx, state, ui);
+    // 视觉特效（飘字）—— 置于最上层
+    this._drawFx(ctx, ui);
 
     ctx.restore();
   }
 
   /** 绘制渐变天空背景 */
-  _drawBackground(ctx, colors) {
+  _drawBackground(ctx, colors, ui) {
+    const t = ui?.time || 0;
     const grad = ctx.createLinearGradient(0, 0, 0, DESIGN_H);
     grad.addColorStop(0, '#8FD8F5');
     grad.addColorStop(0.45, '#C8EFA8');
     grad.addColorStop(1, '#7CC24A');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
-    // 太阳
-    fillCircle(ctx, DESIGN_W - 48, 92, 30, 'rgba(255,240,170,0.9)');
-    // 云朵
-    this._drawCloud(ctx, 70, 90, 1.0);
-    this._drawCloud(ctx, 250, 140, 0.7);
+    // 太阳（缓慢呼吸光晕）
+    const glow = 30 + Math.sin(t * 1.5) * 2.5;
+    fillCircle(ctx, DESIGN_W - 48, 92, glow + 10, 'rgba(255,240,170,0.22)');
+    fillCircle(ctx, DESIGN_W - 48, 92, glow, 'rgba(255,240,170,0.9)');
+    // 云朵：缓慢横向漂移并循环回绕（Hay Day 生活感）
+    const d1 = ((t * 5) % 520);
+    const d2 = ((t * 3.2 + 260) % 520);
+    this._drawCloud(ctx, ((70 + d1) % 520) - 60, 90, 1.0);
+    this._drawCloud(ctx, ((250 + d2) % 520) - 60, 140, 0.7);
   }
 
   /** 绘制云朵 */
@@ -185,7 +192,7 @@ class RenderSystem {
       if (!tile) continue;
       const { x, y } = gridToScreen(col, row, p);
       ui._tileCenters[idx] = { x, y };
-      this._drawTile(ctx, tile, x, y, p, now, ui);
+      this._drawTile(ctx, tile, x, y, p, now, ui, idx);
     }
   }
 
@@ -222,8 +229,9 @@ class RenderSystem {
   }
 
   /** 绘制单块 2.5D 地块（立体土块 + 站立作物 + 状态标识） */
-  _drawTile(ctx, tile, x, y, p, now, ui) {
+  _drawTile(ctx, tile, x, y, p, now, ui, idx = 0) {
     const colors = getGameConfig().colors;
+    const t = ui?.time || 0;
     const soilTop = tile.state === TILE_STATE.EMPTY ? '#9A6B3F' : colors.soil;
     // 立体土块
     fillSoilBlock(ctx, x, y, p.halfW - 3, p.halfH - 2, p.depth, {
@@ -253,17 +261,32 @@ class RenderSystem {
       if (progress >= 1 || tile.state === TILE_STATE.READY) stage = 2;
       else if (progress >= 0.5) stage = 1;
       const plantH = 16 + 34 * Math.min(1, progress + 0.15);
+      // 随风摇曳：以作物基部为轴轻微摆动，相位按地块错开（Hay Day 生活感）
+      const sway = Math.sin(t * 1.8 + idx * 1.7) * 0.045;
+      ctx.save();
+      ctx.translate(x, y + 2);
+      ctx.rotate(sway);
+      ctx.translate(-x, -(y + 2));
       drawIsoCrop(ctx, x, y + 2, crop?.stageColors[stage] || '#8FD14F', plantH, stage, tile.cropId);
+      ctx.restore();
 
       // 生长进度条（浮在地块上方）
       if (tile.state === TILE_STATE.GROWING) {
         drawProgressBar(ctx, x - 24, y - p.halfH - 16, 48, 6, progress, 'rgba(0,0,0,0.3)', '#7ED957');
       }
-      // 成熟角标（右上角悬浮）
+      // 成熟气泡：跳动的圆形收获提示 + 金色描边菱形（Hay Day 成熟表现）
       if (tile.state === TILE_STATE.READY) {
         strokeDiamond(ctx, x, y, p.halfW - 2, p.halfH - 1, '#FFE066', 2.5);
-        fillCircle(ctx, x + p.halfW - 6, y - p.halfH + 2, 11, colors.btnSuccess);
-        drawText(ctx, '✓', x + p.halfW - 6, y - p.halfH + 2, { size: 13, color: '#FFF', weight: 'bold' });
+        const bob = Math.sin(t * 4 + idx) * 3;              // 上下跳动
+        const bx = x + p.halfW - 6, by = y - p.halfH - 2 + bob;
+        ctx.save();
+        ctx.globalAlpha = 0.25;
+        fillCircle(ctx, bx, by + 2, 13, '#000');            // 气泡投影
+        ctx.restore();
+        fillCircle(ctx, bx, by, 12, '#FFFFFF');              // 气泡底
+        fillCircle(ctx, bx, by, 12, 'rgba(46,122,59,0.15)'); // 淡绿内圈
+        strokeRoundRect(ctx, bx - 12, by - 12, 24, 24, 12, colors.btnSuccess, 2.5);
+        drawText(ctx, '✓', bx, by + 1, { size: 14, color: colors.btnSuccess, weight: 'bold' });
       }
     }
   }
@@ -346,12 +369,21 @@ class RenderSystem {
     buttons.forEach((b, i) => {
       const bx = 20 + i * (btnW + 0);
       const active = ui.panel === b.id;
-      if (active) fillRoundRect(ctx, bx + 4, y + 6, btnW - 8, 48, 12, '#FFE9A8');
-      drawText(ctx, b.icon, bx + btnW / 2, y + 22, { size: 22 });
-      drawText(ctx, b.label, bx + btnW / 2, y + 46, { size: 12, color: active ? colors.rewardText : colors.textLight, weight: active ? 'bold' : 'normal' });
-      b._rect = { x: bx + 4, y: y + 6, w: btnW - 8, h: 48 };
+      const rect = { x: bx + 4, y: y + 6, w: btnW - 8, h: 48 };
       ui._bottomRects = ui._bottomRects || {};
-      ui._bottomRects[b.id] = b._rect;
+      ui._bottomRects[b.id] = rect;
+
+      // 按压反馈：触点落在按钮内时整体轻微缩小 + 底色加深（Hay Day 手感）
+      const pr = ui._pressed;
+      const pressed = pr && pointInRect(pr.x, pr.y, rect.x, rect.y, rect.w, rect.h);
+      const cx = bx + btnW / 2, cy = y + 30;
+      ctx.save();
+      if (pressed) { ctx.translate(cx, cy); ctx.scale(0.92, 0.92); ctx.translate(-cx, -cy); }
+      if (active) fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 12, '#FFE9A8');
+      if (pressed) fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 12, 'rgba(255,180,60,0.35)');
+      drawText(ctx, b.icon, cx, y + 22, { size: 22 });
+      drawText(ctx, b.label, cx, y + 46, { size: 12, color: active ? colors.rewardText : colors.textLight, weight: active ? 'bold' : 'normal' });
+      ctx.restore();
     });
   }
 
@@ -368,8 +400,7 @@ class RenderSystem {
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 48, ph = 300, px = 24, py = (DESIGN_H - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
-    fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
-    strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '选择要种的作物', DESIGN_W / 2, py + 30, { size: 18, color: '#4A3B2A', weight: 'bold' });
     const lv = state.getLevelInfo().level;
     const crops = Object.values(getCrops());
@@ -396,8 +427,7 @@ class RenderSystem {
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 32, ph = 420, px = 16, py = (DESIGN_H - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
-    fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
-    strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '📋 农场订单', DESIGN_W / 2, py + 28, { size: 18, color: '#4A3B2A', weight: 'bold' });
     const orders = state.getOrderViews();
     ui._orderRects = {};
@@ -426,8 +456,7 @@ class RenderSystem {
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 32, ph = 400, px = 16, py = (DESIGN_H - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
-    fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
-    strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '📦 我的仓库', DESIGN_W / 2, py + 28, { size: 18, color: '#4A3B2A', weight: 'bold' });
     drawText(ctx, `金币 ${state.player.gold}`, px + 20, py + 52, { size: 12, color: getGameConfig().colors.rewardText, align: 'left' });
     const entries = Object.entries(state.player.inventory).filter(([, n]) => n > 0);
@@ -458,8 +487,7 @@ class RenderSystem {
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 32, ph = 340, px = 16, py = (DESIGN_H - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
-    fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
-    strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '🔨 选择加工配方', DESIGN_W / 2, py + 28, { size: 18, color: '#4A3B2A', weight: 'bold' });
     const recipes = Object.values(getRecipes());
     const lv = state.getLevelInfo().level;
@@ -488,8 +516,7 @@ class RenderSystem {
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 32, ph = 470, px = 16, py = (DESIGN_H - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
-    fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
-    strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '🐄 我的牧场', DESIGN_W / 2, py + 28, { size: 18, color: colors.text, weight: 'bold' });
 
     const views = state.getHabitatViews();
@@ -570,8 +597,7 @@ class RenderSystem {
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 48, ph = 320, px = 24, py = (DESIGN_H - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
-    fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
-    strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '选择要建造的动物舍', DESIGN_W / 2, py + 30, { size: 17, color: colors.text, weight: 'bold' });
 
     const animals = getAnimals();
@@ -597,8 +623,7 @@ class RenderSystem {
     this._drawModalBg(ctx);
     const pw = DESIGN_W - 56, ph = 220, px = 28, py = (DESIGN_H - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
-    fillRoundRect(ctx, px, py, pw, ph, 20, '#FFF8E7');
-    strokeRoundRect(ctx, px, py, pw, ph, 20, '#D9A441', 3);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '🌤 欢迎回来！', DESIGN_W / 2, py + 40, { size: 20, color: '#4A3B2A', weight: 'bold' });
     const r = state.offlineReport;
     if (r) {
@@ -614,6 +639,24 @@ class RenderSystem {
     drawText(ctx, '继续经营', DESIGN_W / 2, py + ph - 32, { size: 15, color: '#FFF', weight: 'bold' });
     // 热区扩大到 44px（D-10），视觉按钮保持 40px
     ui._welcomeBtn = { x: DESIGN_W / 2 - 60, y: py + ph - 56, w: 120, h: 44 };
+  }
+
+  /** 视觉特效：飘字（带淡出 + 上浮，描边保证任意背景可读） */
+  _drawFx(ctx, ui) {
+    if (!Array.isArray(ui.fx) || ui.fx.length === 0) return;
+    for (const p of ui.fx) {
+      const t = Math.max(0, Math.min(1, p.life / p.maxLife));
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, t * 1.6); // 后 37% 时间开始淡出
+      const scale = 0.8 + 0.2 * Math.min(1, (1 - t) * 6); // 出场短暂放大
+      ctx.translate(p.x, p.y);
+      ctx.scale(scale, scale);
+      drawTextOutlined(ctx, p.text, 0, 0, {
+        size: p.size, color: p.color, outline: p.outline ? 'rgba(40,26,12,0.85)' : 'transparent',
+        weight: p.weight,
+      });
+      ctx.restore();
+    }
   }
 
   /** Toast 提示 */

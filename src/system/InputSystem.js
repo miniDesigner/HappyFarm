@@ -11,6 +11,7 @@ import { TILE_STATE } from '../entity/FarmTile.js';
 import { SLOT_STATE } from '../entity/Workshop.js';
 import { getGameConfig, getCrop, getRecipe } from '../data/ConfigLoader.js';
 import { isoParams, hitTile } from '../utils/iso.js';
+import { spawnFloatText } from '../utils/fx.js';
 
 /**
  * 收获后弹窗抑制窗口（毫秒）。
@@ -31,6 +32,13 @@ class InputSystem {
     this.renderer = renderer;
     this.ui = ui;
     this._harvestGuardUntil = 0; // 收获后弹窗抑制截止时间（Date.now() 毫秒）
+    // 拖拽批量收获状态（Hay Day 划过即收）
+    this._drag = {
+      active: false,      // 是否处于拖拽收获中
+      visited: new Set(), // 本次拖拽已收获的地块索引，防止同块重复收
+      count: 0,           // 本次拖拽连收数量
+      lastX: 0, lastY: 0, // 上一次采样点，用于插值补点（快速滑动不漏地块）
+    };
   }
 
   /**
@@ -51,6 +59,37 @@ class InputSystem {
     } else if (panel === 'welcome') {
       this.state.offlineReport = null;
     }
+  }
+
+  /**
+   * 尝试收获指定设计坐标处的成熟地块（点击与拖拽共用）
+   * @param {number} x 设计坐标X
+   * @param {number} y 设计坐标Y
+   * @returns {{ok:boolean, idx?:number, msg?:string, amount?:number, crit?:boolean, cropName?:string}}
+   */
+  _harvestAt(x, y) {
+    const cfg = getGameConfig();
+    const { cols, rows } = cfg.farm;
+    const p = isoParams(cfg.iso);
+    const idx = hitTile(x, y, cols, rows, p);
+    if (idx === null) return { ok: false };
+    const tile = this.state.tiles[idx];
+    if (!tile || tile.state !== TILE_STATE.READY) return { ok: false };
+
+    const result = this.state.harvest(idx);
+    if (!result.ok) return { ok: false };
+
+    // 收获飘字：显示产物数量；暴击额外给醒目金色提示
+    const center = this.ui._tileCenters?.[idx] || { x, y };
+    const amount = result.msg.match(/×(\d+)/)?.[1] || '';
+    const cropName = result.msg.replace(/^收获/, '').split('×')[0].replace(/ 暴击.*$/, '');
+    spawnFloatText(this.ui, center.x, center.y - 24, `+${amount} ${cropName}`, {
+      color: result.crit ? '#FFE066' : '#FFFFFF', size: result.crit ? 20 : 16,
+    });
+    if (result.crit) {
+      spawnFloatText(this.ui, center.x, center.y - 48, '暴击双倍!', { color: '#FFD23F', size: 15, vy: -30 });
+    }
+    return { ok: true, idx, msg: result.msg, amount, crit: result.crit, cropName };
   }
 
   /**
@@ -213,15 +252,87 @@ class InputSystem {
         ui.selectedTile = idx;
         ui.panel = 'plant';
       } else if (tile.state === TILE_STATE.READY) {
-        const result = state.harvest(idx);
-        ui.toast = { text: result.msg, remaining: result.crit ? 2.2 : 1.4 };
-        if (result.ok) this._harvestGuardUntil = Date.now() + HARVEST_POPUP_GUARD_MS;
+        const result = this._harvestAt(dx, dy);
+        if (result.ok) {
+          ui.toast = { text: result.msg, remaining: result.crit ? 2.2 : 1.4 };
+          this._harvestGuardUntil = Date.now() + HARVEST_POPUP_GUARD_MS;
+        }
       } else {
         const crop = getCrop(tile.cropId);
         const pct = Math.floor(tile.progress(state.now()) * 100);
         ui.toast = { text: `${crop?.name || '作物'}生长中 ${pct}%`, remaining: 1.2 };
       }
     }
+  }
+
+  /**
+   * 拖拽收获开始：仅当点中成熟地块且无弹窗时进入拖拽模式
+   * @returns {boolean} 是否进入拖拽
+   */
+  _dragStart(x, y) {
+    if (this.ui.panel) return false;
+    const cfg = getGameConfig();
+    const { cols, rows } = cfg.farm;
+    const idx = hitTile(x, y, cols, rows, isoParams(cfg.iso));
+    if (idx === null || this.state.tiles[idx]?.state !== TILE_STATE.READY) return false;
+
+    this._drag.active = true;
+    this._drag.visited.clear();
+    this._drag.count = 0;
+    this._drag.lastX = x;
+    this._drag.lastY = y;
+    this._applyDragHarvest(x, y); // 起点也收掉
+    return true;
+  }
+
+  /**
+   * 拖拽移动：沿上一点到当前点的线段插值采样，避免快速滑动漏掉地块
+   */
+  _dragMove(x, y) {
+    if (!this._drag.active) return;
+    const { lastX, lastY } = this._drag;
+    const dist = Math.hypot(x - lastX, y - lastY);
+    const step = 14; // 采样间距（设计像素），小于菱形最小尺寸
+    const samples = Math.max(1, Math.ceil(dist / step));
+    for (let i = 1; i <= samples; i++) {
+      const t = i / samples;
+      this._applyDragHarvest(lastX + (x - lastX) * t, lastY + (y - lastY) * t);
+    }
+    this._drag.lastX = x;
+    this._drag.lastY = y;
+  }
+
+  /** 在单个采样点尝试收获（去重 + 计数） */
+  _applyDragHarvest(x, y) {
+    const cfg = getGameConfig();
+    const { cols, rows } = cfg.farm;
+    const idx = hitTile(x, y, cols, rows, isoParams(cfg.iso));
+    if (idx === null || this._drag.visited.has(idx)) return;
+    // 先标记再尝试：即便收获失败也不重复尝试该块
+    this._drag.visited.add(idx);
+    const result = this._harvestAt(x, y);
+    if (result.ok) {
+      this._drag.count++;
+      this._harvestGuardUntil = Date.now() + HARVEST_POPUP_GUARD_MS;
+    }
+  }
+
+  /**
+   * 拖拽结束：连收 ≥2 给连击反馈；重置拖拽状态
+   */
+  _dragEnd() {
+    if (!this._drag.active) return;
+    const { count } = this._drag;
+    if (count >= 2) {
+      const center = this.ui._tileCenters?.[4] || { x: 200, y: 228 };
+      spawnFloatText(this.ui, center.x, 150, `连收 ×${count}!`, {
+        color: '#FFE066', size: 24, life: 1.4, vy: -30,
+      });
+      this.ui.toast = { text: `一气呵成！连收 ${count} 块`, remaining: 1.6 };
+    }
+    this._drag.active = false;
+    this._drag.visited.clear();
+    this._drag.count = 0;
   }
 
   /**
@@ -243,23 +354,72 @@ class InputSystem {
       const p = toDesign(clientX, clientY);
       this.handleTap(p.x, p.y);
     };
+    // 按压反馈：记录当前触点设计坐标，渲染层据此给按钮按下态
+    const press = (clientX, clientY) => {
+      const p = toDesign(clientX, clientY);
+      this.ui._pressed = { x: p.x, y: p.y };
+    };
+    const release = () => { this.ui._pressed = null; };
+    const beginDrag = (clientX, clientY) => {
+      const p = toDesign(clientX, clientY);
+      return this._dragStart(p.x, p.y);
+    };
+    const moveDrag = (clientX, clientY) => {
+      const p = toDesign(clientX, clientY);
+      this._dragMove(p.x, p.y);
+    };
 
-    // 鼠标点击（浏览器预览）
+    // ---------- 鼠标（浏览器预览）：支持按下拖拽 ----------
     if (typeof window !== 'undefined') {
       canvas.addEventListener('mousedown', (e) => {
         if (Date.now() - lastTouchAt < GHOST_CLICK_WINDOW) return; // 丢弃触摸合成的点击
-        this._dispatch(e.clientX, e.clientY);
+        press(e.clientX, e.clientY);
+        // 尝试进入拖拽；成熟地块由拖拽逻辑收获，其余情况走普通点击
+        if (!beginDrag(e.clientX, e.clientY)) {
+          this._dispatch(e.clientX, e.clientY);
+        } else {
+          this._mouseDragging = true;
+        }
+      });
+      canvas.addEventListener('mousemove', (e) => {
+        if (this._mouseDragging) moveDrag(e.clientX, e.clientY);
+      });
+      canvas.addEventListener('mouseup', () => {
+        release();
+        if (this._mouseDragging) {
+          this._dragEnd();
+          this._mouseDragging = false;
+        }
       });
     }
 
-    // 微信触摸事件
+    // ---------- 微信触摸：touchstart/move 拖拽 + touchend ----------
+    canvas.addEventListener('touchstart', (e) => {
+      const touch = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
+      if (!touch) return;
+      press(touch.clientX, touch.clientY);
+      beginDrag(touch.clientX, touch.clientY);
+    });
+    canvas.addEventListener('touchmove', (e) => {
+      if (!this._drag.active) return;
+      const touch = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
+      if (!touch) return;
+      if (typeof e.preventDefault === 'function' && e.cancelable !== false) e.preventDefault();
+      moveDrag(touch.clientX, touch.clientY);
+    });
     canvas.addEventListener('touchend', (e) => {
       const touch = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
       if (!touch) return;
+      release();
       lastTouchAt = Date.now();
       // 阻止浏览器默认行为，进一步抑制合成 mousedown（微信环境 cancelable 可能为 false，做兼容判断）
       if (typeof e.preventDefault === 'function' && e.cancelable !== false) {
         e.preventDefault();
+      }
+      if (this._drag.active) {
+        // 拖拽进行中：只结算连击，不再派发单击（防止终点空地弹播种窗）
+        this._dragEnd();
+        return;
       }
       this._dispatch(touch.clientX, touch.clientY);
     });

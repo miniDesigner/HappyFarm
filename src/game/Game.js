@@ -10,6 +10,7 @@
 import GameState from './GameState.js';
 import RenderSystem from '../system/RenderSystem.js';
 import InputSystem from '../system/InputSystem.js';
+import { updateFx } from '../utils/fx.js';
 
 class Game {
   /**
@@ -44,6 +45,9 @@ class Game {
       _toastRect: null,
       _habitatRects: {},
       _buildRects: {},
+      fx: [],        // 视觉特效粒子（飘字等），由主循环推进、渲染层绘制
+      time: 0,       // 动画时钟（秒），驱动摇曳/气泡/云朵等周期性动效
+      _pressed: null, // 当前按压点（设计坐标），用于按钮按下反馈
     };
 
     this.input = new InputSystem(this.state, this.renderer, this.ui);
@@ -107,6 +111,10 @@ class Game {
     if (!this._running) return;
     const dt = (timestamp - this._lastFrame) / 1000;
     this._lastFrame = timestamp;
+
+    // 动画时钟 + 特效推进
+    this.ui.time += dt;
+    updateFx(this.ui, dt);
 
     // 更新 Toast 计时
     if (this.ui.toast) {

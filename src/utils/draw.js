@@ -78,6 +78,70 @@ export function drawText(ctx, text, x, y, options = {}) {
 }
 
 /**
+ * 绘制木牌质感面板（Hay Day 风格的厚实弹窗底）
+ * 组成：外阴影 + 渐变木色主体 + 外深棕描边 + 内浅色高光边 + 四角铆钉
+ * @param {Object} opts { fill1, fill2, border, rivet }
+ */
+export function fillWoodPanel(ctx, x, y, w, h, r, opts = {}) {
+  const {
+    fill1 = '#FFF6DE', fill2 = '#F0DCAA', border = '#9A6428',
+    rivet = 'rgba(120,78,32,0.55)', shadow = 'rgba(40,26,12,0.30)',
+  } = opts;
+
+  ctx.save();
+  // 外投影（下偏移）
+  roundRectPath(ctx, x + 2, y + 5, w, h, r);
+  ctx.fillStyle = shadow;
+  ctx.fill();
+  // 主体渐变
+  const grad = ctx.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0, fill1);
+  grad.addColorStop(1, fill2);
+  roundRectPath(ctx, x, y, w, h, r);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  // 外描边（深棕粗边）
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // 内高光边（浅色细边，内缩 5px）
+  roundRectPath(ctx, x + 5, y + 5, w - 10, h - 10, Math.max(4, r - 4));
+  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // 四角铆钉
+  const inset = 13;
+  const pts = [
+    [x + inset, y + inset], [x + w - inset, y + inset],
+    [x + inset, y + h - inset], [x + w - inset, y + h - inset],
+  ];
+  for (const [rx, ry] of pts) {
+    fillCircle(ctx, rx, ry, 3.2, rivet);
+    fillCircle(ctx, rx - 0.8, ry - 0.8, 1.2, 'rgba(255,255,255,0.5)');
+  }
+  ctx.restore();
+}
+
+/**
+ * 绘制带描边的文字（在任意背景上保证可读，用于飘字/关键数值）
+ */
+export function drawTextOutlined(ctx, text, x, y, options = {}) {
+  const {
+    size = 18, color = '#FFFFFF', outline = 'rgba(40,26,12,0.85)',
+    outlineWidth = 4, align = 'center', baseline = 'middle', weight = 'bold',
+  } = options;
+  ctx.font = `${weight} ${size}px sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = baseline;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = outlineWidth;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+/**
  * 绘制进度条
  * @param {number} progress 0~1
  */

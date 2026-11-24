@@ -5,7 +5,8 @@
  * 覆盖：五条核心操作流（播种/收获/加工/订单/售卖）、面板互斥与命中优先级、
  *       D-01 布局不重叠、D-04 等级校验下沉、D-05 订单补位、D-10 热区尺寸、
  *       弹窗关闭（关闭按钮 + 点窗外关闭）与 ghost click 事件层防护、
- *       收获后不主动弹窗（二次点击抑制 + Toast 点击穿透拦截）。
+ *       收获后不主动弹窗（二次点击抑制 + Toast 点击穿透拦截）、
+ *       拖拽批量收获（Hay Day 划过即收）。
  *
  * 原理：用 mock Canvas 上下文驱动 RenderSystem 生成交互热区（ui._xxxRects），
  *       再直接调用 InputSystem.handleTap(dx, dy) 模拟设计坐标下的点击，
@@ -572,4 +573,60 @@ test('收获守卫期内：其他面板（仓库/配方）不受影响可正常�
   const inv = h.ui._bottomRects.inventory;
   tap(h, inv.x + inv.w / 2, inv.y + inv.h / 2);
   assert.equal(h.ui.panel, 'inventory', '守卫期不应影响仓库面板打开');
+});
+
+// ============ 拖拽批量收获（Hay Day 划过即收）============
+
+test('拖拽划过 3 块成熟地：一次全收且不重复', () => {
+  const h = makeHarness();
+  [0, 1, 2].forEach(i => plantAndRipen(h, i)); // 第一行三块全熟
+  h.redraw(); // 更新 _tileCenters
+
+  const c0 = tileCenter(0), c2 = tileCenter(2);
+  assert.ok(h.input._dragStart(c0.x, c0.y), '起点是成熟地应进入拖拽');
+  // 沿第一行从左划到右（插值采样覆盖中间地块）
+  h.input._dragMove(c2.x, c2.y);
+  h.input._dragEnd();
+
+  [0, 1, 2].forEach(i => {
+    assert.equal(h.state.tiles[i].state, TILE_STATE.EMPTY, `地块${i}应被划过收获`);
+  });
+  assert.equal(h.input._drag.count, 0, '拖拽结束后计数应重置');
+  assert.ok(h.ui.fx.some(p => String(p.text).includes('连收')), '应产生连击飘字');
+});
+
+test('拖拽重复经过同一地块只收一次', () => {
+  const h = makeHarness();
+  plantAndRipen(h, 4);
+  h.redraw();
+  const c = tileCenter(4);
+  const before = h.state.player.getGood('wheat');
+
+  h.input._dragStart(c.x, c.y);
+  h.input._dragMove(c.x, c.y);   // 同一块
+  h.input._dragMove(c.x, c.y);   // 再来一次
+  h.input._dragEnd();
+
+  const gained = h.state.player.getGood('wheat') - before;
+  assert.equal(gained, 2, '小麦产量 2，重复划过不应翻倍');
+});
+
+test('拖拽落点是空地：不会误弹继续播种弹窗', () => {
+  const h = makeHarness();
+  plantAndRipen(h, 3); // 只让地块3成熟
+  h.redraw();
+  const mature = tileCenter(3), empty = tileCenter(4);
+
+  h.input._dragStart(mature.x, mature.y);
+  h.input._dragMove(empty.x, empty.y); // 划到空地
+  h.input._dragEnd();
+
+  assert.equal(h.ui.panel, null, '拖拽经过空地不应弹播种窗');
+});
+
+test('拖拽起点是空地：不进入拖拽，交给普通点击处理', () => {
+  const h = makeHarness();
+  h.redraw();
+  const empty = tileCenter(4);
+  assert.equal(h.input._dragStart(empty.x, empty.y), false, '空地不应进入拖拽');
 });
