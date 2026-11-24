@@ -102,7 +102,8 @@ class RenderSystem {
     if (ui.panel === 'ranch') this._drawRanchPanel(ctx, state, ui);
     if (ui.panel === 'build') this._drawBuildPanel(ctx, state, ui);
     // 提示 Toast
-    if (ui.toast) this._drawToast(ctx, ui.toast);
+    if (ui.toast) this._drawToast(ctx, ui.toast, ui);
+    else ui._toastRect = null;
     // 离线欢迎回来
     if (ui.panel === 'welcome') this._drawWelcomePanel(ctx, state, ui);
 
@@ -616,12 +617,15 @@ class RenderSystem {
   }
 
   /** Toast 提示 */
-  _drawToast(ctx, toast) {
+  _drawToast(ctx, toast, ui) {
     const alpha = Math.min(1, toast.remaining / 0.4);
     ctx.save();
     ctx.globalAlpha = alpha;
     const { w, h, y } = getGameConfig().layout.toast;
     const x = (DESIGN_W - w) / 2;
+    // 注册 Toast 命中矩形：输入层据此吞掉落在提示条上的点击，避免穿透到
+    // 下方的订单速览卡（Toast y=570 与订单卡 y=490..642 重叠，历史 bug：收获后点 Toast 误开订单弹窗）
+    ui._toastRect = { x, y, w, h };
     fillRoundRect(ctx, x, y, w, h, 22, 'rgba(40,30,20,0.88)');
     drawText(ctx, toast.text, DESIGN_W / 2, y + h / 2, { size: 14, color: '#FFF', weight: 'bold' });
     ctx.restore();

@@ -12,6 +12,14 @@ import { SLOT_STATE } from '../entity/Workshop.js';
 import { getGameConfig, getCrop, getRecipe } from '../data/ConfigLoader.js';
 import { isoParams, hitTile } from '../utils/iso.js';
 
+/**
+ * 收获后弹窗抑制窗口（毫秒）。
+ * 收获动作完成后的一小段时间内，吞掉「空地→播种弹窗」「速览卡→订单弹窗」
+ * 这两个最容易被双击 / ghost click 连带触发的入口，避免收获后莫名弹出弹窗。
+ * 450ms 覆盖常见双击间隔（100–300ms），又短到不影响玩家有意的后续操作。
+ */
+const HARVEST_POPUP_GUARD_MS = 450;
+
 class InputSystem {
   /**
    * @param {GameState} state 游戏状态
@@ -22,6 +30,7 @@ class InputSystem {
     this.state = state;
     this.renderer = renderer;
     this.ui = ui;
+    this._harvestGuardUntil = 0; // 收获后弹窗抑制截止时间（Date.now() 毫秒）
   }
 
   /**
@@ -52,6 +61,17 @@ class InputSystem {
   handleTap(dx, dy) {
     const ui = this.ui;
     const state = this.state;
+
+    // ===== 0) Toast 吞点击 =====
+    // 提示条显示在订单速览卡上方（Toast y=570 落在订单卡 y=490..642 内）。
+    // 点击提示条本身应被消费，不穿透到底下的订单速览卡误开订单弹窗。
+    if (ui.toast && ui._toastRect
+        && pointInRect(dx, dy, ui._toastRect.x, ui._toastRect.y, ui._toastRect.w, ui._toastRect.h)) {
+      return;
+    }
+
+    // 收获后短暂抑制标志：仅压制「播种 / 订单」两个易误触弹窗入口
+    const inHarvestGuard = Date.now() < this._harvestGuardUntil;
 
     // ===== 1) 弹窗面板：统一关闭判定 =====
     // 关闭规则（所有面板一致，含欢迎面板）：
@@ -173,8 +193,9 @@ class InputSystem {
     }
 
     // 3.5) 订单速览卡：点击打开订单面板
+    // 收获守卫期内忽略，防止双击/ghost click 连带误开订单弹窗
     if (ui._orderPreviewRect && pointInRect(dx, dy, ui._orderPreviewRect.x, ui._orderPreviewRect.y, ui._orderPreviewRect.w, ui._orderPreviewRect.h)) {
-      ui.panel = 'orders';
+      if (!inHarvestGuard) ui.panel = 'orders';
       return;
     }
 
@@ -187,11 +208,14 @@ class InputSystem {
       const tile = state.tiles[idx];
       if (!tile) return;
       if (tile.state === TILE_STATE.EMPTY) {
+        // 收获守卫期内不弹「继续播种」弹窗，双击/ghost click 落回刚收获的空地时不再连带弹出
+        if (inHarvestGuard) return;
         ui.selectedTile = idx;
         ui.panel = 'plant';
       } else if (tile.state === TILE_STATE.READY) {
         const result = state.harvest(idx);
         ui.toast = { text: result.msg, remaining: result.crit ? 2.2 : 1.4 };
+        if (result.ok) this._harvestGuardUntil = Date.now() + HARVEST_POPUP_GUARD_MS;
       } else {
         const crop = getCrop(tile.cropId);
         const pct = Math.floor(tile.progress(state.now()) * 100);

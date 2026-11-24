@@ -4,7 +4,8 @@
  * 运行：node --test tests/*.test.js
  * 覆盖：五条核心操作流（播种/收获/加工/订单/售卖）、面板互斥与命中优先级、
  *       D-01 布局不重叠、D-04 等级校验下沉、D-05 订单补位、D-10 热区尺寸、
- *       弹窗关闭（关闭按钮 + 点窗外关闭）与 ghost click 事件层防护。
+ *       弹窗关闭（关闭按钮 + 点窗外关闭）与 ghost click 事件层防护、
+ *       收获后不主动弹窗（二次点击抑制 + Toast 点击穿透拦截）。
  *
  * 原理：用 mock Canvas 上下文驱动 RenderSystem 生成交互热区（ui._xxxRects），
  *       再直接调用 InputSystem.handleTap(dx, dy) 模拟设计坐标下的点击，
@@ -66,6 +67,7 @@ function makeHarness() {
     panel: null, selectedTile: null, toast: null,
     _bottomRects: {}, _plantRects: {}, _orderRects: {}, _sellRects: {},
     _recipeRects: {}, _modalClose: null, _welcomeBtn: null, _orderPreviewRect: null,
+    _toastRect: null,
   };
   const input = new InputSystem(state, renderer, ui);
   // 先渲染一次以生成所有热区
@@ -479,4 +481,95 @@ test('ghost click 防护：touchend 后的合成 mousedown 被事件层过滤', 
   } finally {
     Date.now = origNow;
   }
+});
+
+// ============ 收获后不主动弹窗（二次点击 / Toast 穿透）============
+
+/** 播种一块地并催熟到 READY */
+function plantAndRipen(h, index, cropId = 'wheat') {
+  h.state.player.gold = 999;
+  const r = h.state.plant(index, cropId);
+  assert.ok(r.ok, '播种应成功');
+  const tile = h.state.tiles[index];
+  tile.plantedAt = h.state.now() - 99999;
+  tile.refresh(h.state.now());
+  assert.equal(tile.state, TILE_STATE.READY, '应已成熟');
+}
+
+test('收获后二次点击同一空地：不弹继续播种弹窗，但仍完成收获', () => {
+  const h = makeHarness();
+  plantAndRipen(h, 4);
+  const c = tileCenter(4);
+
+  // 第一次点击：收获
+  tap(h, c.x, c.y);
+  assert.equal(h.state.tiles[4].state, TILE_STATE.EMPTY, '收获后地块应变空');
+  assert.equal(h.ui.panel, null, '收获本身不应弹窗');
+
+  // 第二次点击（双击/ghost click 落回同坐标的空地）：守卫期内不弹播种面板
+  tap(h, c.x, c.y);
+  assert.equal(h.ui.panel, null, '收获守卫期内点击空地不应弹继续播种弹窗');
+  assert.equal(h.ui.selectedTile, null, '不应选中地块');
+});
+
+test('收获后二次点击订单速览卡：不弹农场订单弹窗', () => {
+  const h = makeHarness();
+  plantAndRipen(h, 4);
+  const c = tileCenter(4);
+
+  tap(h, c.x, c.y); // 收获，进入守卫期
+  assert.equal(h.ui.panel, null);
+
+  const card = h.ui._orderPreviewRect;
+  assert.ok(card, '应有订单速览卡热区');
+  tap(h, card.x + card.w / 2, card.y + card.h / 2);
+  assert.equal(h.ui.panel, null, '收获守卫期内点击订单卡不应弹订单弹窗');
+});
+
+test('Toast 上的点击被吞掉：不穿透到下方订单速览卡', () => {
+  const h = makeHarness();
+  // 直接挂一个 toast 并渲染，生成 _toastRect
+  h.ui.toast = { text: '收获小麦×2', remaining: 2 };
+  h.redraw();
+  const tr = h.ui._toastRect;
+  assert.ok(tr, '渲染应注册 Toast 命中矩形');
+
+  tap(h, tr.x + tr.w / 2, tr.y + tr.h / 2);
+  assert.equal(h.ui.panel, null, '点击 Toast 不应穿透打开订单弹窗');
+});
+
+test('收获守卫期结束后：主动点击空地/订单卡仍能正常弹窗', () => {
+  const h = makeHarness();
+  plantAndRipen(h, 4);
+  const c = tileCenter(4);
+  tap(h, c.x, c.y); // 收获，进入守卫期
+
+  // 把系统时间推过守卫窗口（450ms）
+  const origNow = Date.now;
+  Date.now = () => origNow() + 600;
+  try {
+    const c2 = tileCenter(0); // 另一块空地
+    tap(h, c2.x, c2.y);
+    assert.equal(h.ui.panel, 'plant', '守卫期后点击空地应正常弹播种面板');
+
+    // 关闭后再测订单卡
+    h.ui.panel = null;
+    h.redraw();
+    const card = h.ui._orderPreviewRect;
+    tap(h, card.x + card.w / 2, card.y + card.h / 2);
+    assert.equal(h.ui.panel, 'orders', '守卫期后点击订单卡应正常弹订单面板');
+  } finally {
+    Date.now = origNow;
+  }
+});
+
+test('收获守卫期内：其他面板（仓库/配方）不受影响可正常打开', () => {
+  const h = makeHarness();
+  plantAndRipen(h, 4);
+  const c = tileCenter(4);
+  tap(h, c.x, c.y); // 收获，进入守卫期
+
+  const inv = h.ui._bottomRects.inventory;
+  tap(h, inv.x + inv.w / 2, inv.y + inv.h / 2);
+  assert.equal(h.ui.panel, 'inventory', '守卫期不应影响仓库面板打开');
 });

@@ -41,6 +41,7 @@ class Game {
       _modalRect: null,
       _welcomeBtn: null,
       _orderPreviewRect: null,
+      _toastRect: null,
       _habitatRects: {},
       _buildRects: {},
     };
