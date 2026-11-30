@@ -13,6 +13,7 @@ import Workshop, { SLOT_STATE, PRODUCTION_QUEUE } from '../entity/Workshop.js';
 import AnimalHabitat, { HABITAT_STATE, ANIMAL_STAGE } from '../entity/AnimalHabitat.js';
 import SaveSystem from '../system/SaveSystem.js';
 import FriendService from '../services/FriendService.js';
+import { track as trackEvent } from '../services/AnalyticsService.js';
 import { isoParams, gridToScreen } from '../utils/iso.js';
 import {
   getGameConfig, getDemoConfig, getDemoSteps, getDemoStep, getBuildConfig, getCrop, getCrops, getRecipe, getRecipes,
@@ -20,6 +21,7 @@ import {
   getAnimal, getAnimals, getGood, getItemType, getShopItem, getShopItems, getPlacementConfig, getUnlocks,
   getSocialConfig, getStallSlotConfig, getStallItemConfig, getNewspaperConfig, getGoodUnlockLevel,
   isUnlocked, getUnlockLevel, getUnlocksAtLevel,
+  getLongTermObstacles, getObstacleKind, getStorageUpgrades,
 } from '../data/ConfigLoader.js';
 
 class GameState {
@@ -52,7 +54,11 @@ class GameState {
     // v0.26：新游戏只有 initialUnlocked(4) 块真实耕地，其余位置不存在地块；
     // 新耕地全部由商店购买种植块拖入放置（往 tiles 数组 push）。
     this.unlockedTiles = getGameConfig().farm.initialUnlocked;
-    this.clearedObstacles = []; // v0.22：已清理的可建造障碍 ID（土地扩建付费清理）
+    this.clearedObstacles = []; // v0.22：已清理的可建造障碍 ID（土地扩建付费清理，Demo 通路）
+    // v0.78 P0-B：长线清障（110 障碍/5 工具），与 Demo 的 clearedObstacles 完全隔离
+    this.clearedLongTermObstacles = [];
+    // v0.78 P0-C：粮仓/仓库升级等级（1..5），影响 getCapacity
+    this.storageLevels = { granary: 1, warehouse: 1 };
     this._lastLevel = 1;       // 上次记录等级，用于经验升级后刷新订单池
     this.pendingLevelUp = null; // v0.14：待 UI 消费的升级事件 { level, title, unlocks }
     // v0.54：社交状态（好友列表 / 访问快照 / 摊位库存 / 每日限购）
@@ -362,6 +368,13 @@ class GameState {
         this._suppressDemoReward = true;
         // v0.22：旧档的 unlockedTiles 不再作为锁判定，统一以实际地块数为准
         this.clearedObstacles = Array.isArray(d.clearedObstacles) ? [...d.clearedObstacles] : [];
+        // v0.78 P0-B/C：长线清障与仓储升级（旧档缺字段补默认）
+        this.clearedLongTermObstacles = Array.isArray(d.clearedLongTermObstacles) ? [...d.clearedLongTermObstacles] : [];
+        this.storageLevels = {
+          granary: Math.min(5, Math.max(1, Number(d.storageLevels?.granary) || 1)),
+          warehouse: Math.min(5, Math.max(1, Number(d.storageLevels?.warehouse) || 1)),
+        };
+        this.player.storageLevels = { ...this.storageLevels }; // 与 Player 容量读取同源
         // v0.18：恢复场景默认建筑的重摆位置
         this.propPositions = d.propPositions && typeof d.propPositions === 'object' ? { ...d.propPositions } : {};
       }
@@ -557,6 +570,116 @@ class GameState {
   isBlockedByObstacle(wx, wy) {
     return (getPlacementConfig().clearableObstacles || []).some(o =>
       !this.clearedObstacles.includes(o.id) && Math.hypot(wx - o.cx, wy - o.cy) < o.r);
+  }
+
+  // ===== v0.78 P0-B：长线清障系统（与 Demo expandLand 完全隔离）=====
+
+  /** 未清理的长线障碍列表（供渲染画热区/美术） */
+  getRemainingLongTermObstacles() {
+    const cleared = new Set(this.clearedLongTermObstacles);
+    return getLongTermObstacles().filter(o => !cleared.has(o.id));
+  }
+
+  /** 长线清障总进度 */
+  getExpansionProgress() {
+    const total = getLongTermObstacles().length;
+    const cleared = this.clearedLongTermObstacles.length;
+    return { total, cleared, remaining: total - cleared, percent: total ? cleared / total : 0 };
+  }
+
+  /**
+   * 点击障碍后的状态视图：类型/工具/持有量/所需滑动次数/是否可清。
+   * 未知障碍返回 null。
+   */
+  getObstacleView(id) {
+    const o = getLongTermObstacles().find(x => x.id === id);
+    if (!o) return null;
+    if (this.clearedLongTermObstacles.includes(id)) return { ...o, cleared: true, canClear: false };
+    const kind = getObstacleKind(o.kind) || {};
+    const have = this.player.getGood(o.tool);
+    return {
+      ...o,
+      kindName: kind.name || o.kind,
+      icon: kind.icon || '🪨',
+      toolName: kind.toolName || o.tool,
+      swipes: kind.swipes || 2,
+      have,
+      canClear: have >= 1,
+      cleared: false,
+      reason: have >= 1 ? '' : `需要 ${kind.toolName || o.tool} ×1（高级订单/交易获得）`,
+    };
+  }
+
+  /**
+   * 滑动清理完成：校验工具 → 扣 1 工具 → 标记障碍已清 → 释放禁放圈。
+   * 工具专一匹配（每种障碍只吃对应工具），工具不可生产。
+   * @param {string} id 障碍 ID
+   * @returns {{ok:boolean,msg:string}}
+   */
+  clearLongTermObstacle(id) {
+    const view = this.getObstacleView(id);
+    if (!view) return { ok: false, msg: '障碍不存在' };
+    if (view.cleared) return { ok: false, msg: '该障碍已清理' };
+    if (!view.canClear) return { ok: false, msg: view.reason };
+    this.player.removeGood(view.tool, 1);
+    this.clearedLongTermObstacles.push(id);
+    this._notify();
+    trackEvent('obstacle_clear', { kind: view.kind, tool: view.tool });
+    const p = this.getExpansionProgress();
+    return { ok: true, msg: `清理完成！${view.kindName}已移除（进度 ${p.cleared}/${p.total}）`, tool: view.tool };
+  }
+
+  // ===== v0.78 P0-C：仓储双材料升级 =====
+
+  /** 取某存储当前等级与容量 */
+  getStorageLevel(store) { return this.storageLevels?.[store] || 1; }
+
+  /** 取某存储下一级升级视图（成本/是否可升/缺料提示），满级返回 null */
+  getStorageUpgradeView(store) {
+    const cfg = getStorageUpgrades()[store];
+    if (!cfg) return null;
+    const cur = this.getStorageLevel(store);
+    // levels[0]=Lv1 初始(null)；levels[N-1] 是升到 LvN 的成本；满级 = levels.length
+    const maxLv = cfg.levels.length;
+    if (cur >= maxLv) return { store, level: cur, maxLevel: maxLv, maxed: true, canUpgrade: false };
+    const cost = cfg.levels[cur]; // 升到 Lv(cur+1) 的成本
+    const missingGoods = {};
+    for (const [g, n] of Object.entries(cost.goods)) {
+      const short = n - this.player.getGood(g);
+      if (short > 0) missingGoods[g] = short;
+    }
+    const goldShort = cost.gold - this.player.gold;
+    const canUpgrade = goldShort <= 0 && Object.keys(missingGoods).length === 0;
+    let reason = '';
+    if (goldShort > 0) reason = `还缺 ${goldShort} 金币`;
+    else if (Object.keys(missingGoods).length) {
+      reason = '还缺 ' + Object.entries(missingGoods).map(([g, n]) => `${g}×${n}`).join('、');
+    }
+    return {
+      store, level: cur, targetLevel: cur + 1, maxLevel: maxLv, maxed: false,
+      newCapacity: cost.capacity, gold: cost.gold, goods: { ...cost.goods },
+      missingGoods, goldShort, canUpgrade, reason,
+    };
+  }
+
+  /** 执行仓储升级：校验金币 + 全部材料，扣除后等级 +1（容量由 Player.getCapacity 读等级） */
+  upgradeStorage(store) {
+    const view = this.getStorageUpgradeView(store);
+    if (!view) return { ok: false, msg: '存储类型不存在' };
+    if (view.maxed) return { ok: false, msg: '已是最高等级' };
+    if (!view.canUpgrade) return { ok: false, msg: view.reason };
+    this.player.gold -= view.gold;
+    for (const [g, n] of Object.entries(view.goods)) this.player.removeGood(g, n);
+    this.storageLevels[store] = view.targetLevel;
+    this.player.storageLevels = { ...this.storageLevels }; // 容量读取的唯一源在 Player
+    this._notify();
+    trackEvent('storage_upgrade', { store, level: view.targetLevel });
+    const label = store === 'granary' ? '粮仓' : '仓库';
+    return {
+      ok: true,
+      msg: `${label}升级到 Lv${view.targetLevel}！容量提升至 ${view.newCapacity}`,
+      level: view.targetLevel, capacity: view.newCapacity,
+    };
   }
 
   /**
@@ -1060,6 +1183,7 @@ class GameState {
       const goals = cfg.goal || {};
       const reached = Object.entries(goals).every(([key, need]) => this._demoCount(key) >= need);
       if (!reached) break;
+      const finishedStep = d.step;
       const reward = cfg.reward || {};
       const gold = Number(reward.gold) || 0, exp = Number(reward.exp) || 0, diamonds = Number(reward.diamonds) || 0;
       const goods = reward.goods && typeof reward.goods === 'object' ? { ...reward.goods } : null;
@@ -1080,6 +1204,8 @@ class GameState {
           };
         }
       }
+      // v0.78 P1：只在真实推进（非读档补算）时上报，避免同一进度反复计入
+      if (!this._suppressDemoReward) trackEvent('demo_step', { step: finishedStep });
       if (d.step >= steps.length) d.completed = true;
       else d.step += 1;
     }
@@ -1295,6 +1421,7 @@ class GameState {
     }
     this.workshop.start(recipe, this.now());
     this._notify();
+    trackEvent('craft_start', { recipe: recipeId });
     return { ok: true, msg: `开始制作${recipe.name}` };
   }
 
@@ -1308,6 +1435,7 @@ class GameState {
     if (!result) return { ok: false, msg: '还没有成品' };
     const stored = this.player.addGood(result.good, result.amount);
     this.player.addExp(getRecipe(result.good)?.exp || 0);
+    trackEvent('craft_collect', { recipe: result.good, amount: result.amount });
     this._bumpDemo('processed');
     this._notify();
     return { ok: true, msg: `取出成品 ×${result.amount}${this._overflowSuffix(result.good, result.amount, stored)}` };
@@ -1690,6 +1818,15 @@ class GameState {
     }
     this.player.gold += order.rewardGold;
     this.player.addExp(order.rewardExp);
+    trackEvent('order_complete', { order: orderId, gold: order.rewardGold, exp: order.rewardExp });
+    // v0.78 P0-B：高级订单发放工具/材料奖励（v0.75 §4.3 工具经济的主要投放口）。
+    // 工具/材料不可生产，这是它们进入经济系统的核心通道；满仓溢出按 addGood 返回值提示。
+    const rewardGoods = order.reward?.goods || {};
+    const overflow = [];
+    for (const [good, qty] of Object.entries(rewardGoods)) {
+      const stored = this.player.addGood(good, qty);
+      if (stored < qty) overflow.push({ good, lost: qty - stored });
+    }
     // 道具消耗与金币收益的唯一 Demo 出口：交付订单（任务/好友交易为长线途径）
     this._bumpDemo('orderDone');
     // v0.60：STEP11 指定初始鸡蛋订单；普通鸡蛋订单（如 o6）不计入
@@ -1704,9 +1841,19 @@ class GameState {
     // v0.10：交付后不再立即补位。池空才启动倒计时整批刷新；v0.14 升级事件统一由 _notify 处理
     this.player.activeOrders = this.player.activeOrders.filter(id => id !== orderId);
     this._afterOrderRemoved();
+    // 奖励文案：金币/经验 + 道具（溢出时明确提示，避免玩家以为没发）
+    let msg = `完成订单！+${order.rewardGold}金币 +${order.rewardExp}经验`;
+    const rewardNames = Object.entries(rewardGoods).map(([g, n]) => `${g}×${n}`);
+    if (rewardNames.length) msg += ` +${rewardNames.join('、')}`;
+    if (overflow.length) {
+      const lost = overflow.map(o => `${o.good}×${o.lost}`).join('、');
+      msg += `（仓库已满，${lost}未入库）`;
+    }
     return {
       ok: true,
-      msg: `完成订单！+${order.rewardGold}金币 +${order.rewardExp}经验`,
+      msg,
+      rewardGoods,
+      overflow,
       levelUp: this.player.level > prevLevel,
     };
   }
@@ -1822,6 +1969,7 @@ class GameState {
       stall: (farm.stall || []).map(g => ({ ...g })),
     };
     this.social.visits[friendId] = (Number(this.social.visits[friendId]) || 0) + 1;
+    trackEvent('friend_visit', { friend: friendId, system: !!friend.isSystem, source: friend.source || '' });
     // v0.64：Demo STEP13——进入摩若农场即达标（提前参观也记数，到步骤时直接结算）
     if (friendId === 'moruo') this._bumpDemo('visitedMoruo');
     FriendService.recordVisit(friendId); // 云日志异步写，不阻塞 UI
@@ -1881,6 +2029,7 @@ class GameState {
       return { ok: false, msg: '仓储空间不足，购买已取消' };
     }
     stock[goodId] -= count;
+    trackEvent('friend_purchase', { friend: v.friendId, good: goodId, qty: count });
     this.social.dailyBuyCount += count;
     const key = `${v.friendId}:${goodId}`;
     this.social.bought[key] = (Number(this.social.bought[key]) || 0) + count;
@@ -2072,6 +2221,7 @@ class GameState {
   async refreshNewspaper() {
     const cfg = getNewspaperConfig();
     const data = await FriendService.getNewspaper(this.player.level, cfg.count);
+    trackEvent('newspaper_open', { source: data.source || 'local', count: (data.listings || []).length });
     this.social.newspaper = {
       listings: data.listings,
       owners: data.owners || {},
@@ -2143,6 +2293,8 @@ class GameState {
       counters: { ...this.demo.counters }, // v0.52：累计次数随档保存，步骤目标可量化
       unlockedTiles: this.unlockedTiles,
       clearedObstacles: this.clearedObstacles, // v0.22：已清理障碍随存档持久化
+      clearedLongTermObstacles: this.clearedLongTermObstacles, // v0.78 P0-B：长线清障进度
+      storageLevels: { ...this.storageLevels }, // v0.78 P0-C：仓储升级等级
       placedBuildings: this.placedBuildings,
       propPositions: this.propPositions,   // v0.18：场景默认建筑的重摆位置
       orderRefreshAt: this.orderRefreshAt, // v0.10：空池刷新倒计时（离线继续走）

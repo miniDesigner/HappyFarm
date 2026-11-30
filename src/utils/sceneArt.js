@@ -152,6 +152,33 @@ function rock(x, gy, s = 1) {
   poly([[-7, -11], [3, -13], [0, -4], [-12, 0]], '#B7BFBC');
   ctx.restore();
 }
+// v0.78 P0-B：长线障碍美术（泥潭/大树/大石块）
+function swamp(x, gy, s = 1) {
+  ctx.save(); ctx.translate(x, gy); ctx.scale(s * SC, s * SC);
+  ellipse(0, 0, 30, 11, '#5B4A32');
+  ellipse(0, -2, 26, 9, '#3E5A4A');
+  ellipse(-6, -3, 12, 4, 'rgba(120,160,130,0.35)');
+  circle(16, -8, 3, '#6B8F5A'); circle(20, -12, 2, '#7FA068');
+  ctx.restore();
+}
+function bigTree(x, gy, s = 1) {
+  ctx.save(); ctx.translate(x, gy); ctx.scale(s * SC, s * SC);
+  ellipse(4, 2, 36, 12, 'rgba(32,51,15,0.20)');
+  poly([[-10, 0], [10, 0], [7, -46], [-7, -46]], '#7A4A24');
+  poly([[3, 0], [10, 0], [7, -46], [3, -46]], 'rgba(80,50,20,0.20)');
+  circle(-20, -58, 24, '#2E6A1E'); circle(20, -58, 24, '#2E6A1E'); circle(0, -76, 28, '#2E6A1E');
+  circle(-20, -62, 21, '#57A038'); circle(20, -62, 21, '#57A038'); circle(0, -80, 25, '#6DBE42');
+  circle(-10, -90, 10, 'rgba(190,240,140,0.4)');
+  ctx.restore();
+}
+function bigRock(x, gy, s = 1) {
+  ctx.save(); ctx.translate(x, gy); ctx.scale(s * SC, s * SC);
+  ellipse(3, 2, 30, 10, 'rgba(32,51,15,0.20)');
+  poly([[-22, 0], [-14, -22], [4, -28], [20, -14], [24, 0]], '#838A88', '#5F6866', 2);
+  poly([[-14, -22], [4, -28], [0, -8], [-22, 0]], '#A9B0AE');
+  poly([[4, -28], [20, -14], [24, 0], [0, -8]], '#6E7774');
+  ctx.restore();
+}
 function well(x, gy, s = 1) {
   ctx.save(); ctx.translate(x, gy); ctx.scale(s * SC, s * SC);
   ellipse(2, 2, 30, 10, 'rgba(32,51,15,0.18)');
@@ -776,8 +803,12 @@ export function drawSceneArt(c, t = 0) {
 export function drawClearableObstacles(c, obstacles) {
   ctx = c;
   for (const o of obstacles) {
-    if (o.kind === 'tree') tree(o.cx, o.cy, o.scale || 1, null);
-    else if (o.kind === 'rock') rock(o.cx, o.cy, o.scale || 1);
+    const s = o.scale || 1;
+    if (o.kind === 'tree') tree(o.cx, o.cy, s, null);
+    else if (o.kind === 'rock') rock(o.cx, o.cy, s);
+    else if (o.kind === 'swamp') swamp(o.cx, o.cy, s);
+    else if (o.kind === 'bigTree') bigTree(o.cx, o.cy, s);
+    else if (o.kind === 'bigRock') bigRock(o.cx, o.cy, s);
   }
 }
 

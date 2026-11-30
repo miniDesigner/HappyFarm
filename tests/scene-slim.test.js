@@ -141,20 +141,23 @@ test('默认定稿美术物件只剩玩家住房一件', () => {
   drawSceneBackground(h.ctx); // 精简背景仍可正常绘制
 });
 
-test('默认深度队列只包含住房 / 粮仓 / 仓库 / 订单 / 摊位 / 地块（+ 玩家建筑）', () => {
+test('默认深度队列只包含住房 / 粮仓 / 仓库 / 订单 / 摊位 / 地块 + 长线障碍（+ 玩家建筑）', () => {
   const h = makeHarness();
   const props = getGameConfig().layout.sceneProps;
   const queue = h.renderer._buildSceneQueue(h.ctx, h.state, h.ui);
   const depths = queue.map(o => o.depth);
+  // v0.78 P0-B：长线障碍 110 个是玩法物件（可点击清理），默认入队；
+  // Demo 的 3 个清障障碍仍不入队（走 expandLand 一次性清理，不单独绘制）。
+  const longTermCount = h.state.getRemainingLongTermObstacles().length;
 
-  assert.equal(queue.length, 1 + 4 + h.state.tiles.length,
-    `队列应为 1住房 + 4默认入口（含摊位）+ ${h.state.tiles.length}地块`);
+  assert.equal(queue.length, 1 + 4 + h.state.tiles.length + longTermCount,
+    `队列应为 1住房 + 4默认入口（含摊位）+ ${h.state.tiles.length}地块 + ${longTermCount}长线障碍`);
   assert.ok(depths.includes(props.house.cy), '住房入队');
   for (const p of [props.granary, props.barn, props.orderBoard, props.stall]) {
     assert.ok(depths.includes(p.cy), `${p.id} 入队`);
   }
   for (const o of getPlacementConfig().clearableObstacles || []) {
-    assert.ok(!depths.includes(o.cy), `障碍 ${o.id} 不入队`);
+    assert.ok(!depths.includes(o.cy), `Demo 障碍 ${o.id} 不入队`);
   }
   for (const tile of h.state.tiles) assert.ok(depths.includes(tile.cy), `地块 ${tile.index} 入队`);
 });

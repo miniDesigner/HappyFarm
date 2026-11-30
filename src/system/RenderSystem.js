@@ -244,6 +244,7 @@ class RenderSystem {
       // 播种 / 农田处理（地块仍沿用底部抽屉，交互规则一致）
       if (ui.panel === 'plant') this._drawPlantPanel(ctx, state, ui);
       if (ui.panel === 'crop') this._drawCropPanel(ctx, state, ui);
+      if (ui.panel === 'obstacle') this._drawObstaclePanel(ctx, state, ui); // v0.78 P0-B：清障面板
       if (ui.panel === 'build') this._drawBuildPanel(ctx, state, ui);
       if (ui.panel === 'shop') this._drawShopPanel(ctx, state, ui);
       // 放置模式：屏幕层取消胶囊（世界层的半透明预览在上方已绘制）
@@ -442,7 +443,8 @@ class RenderSystem {
       if (houseMovable && obj.key === 'house') continue;
       queue.push(obj);
     }
-    this._drawObstacles(ctx, state, ui, queue);       // v0.22：未清理的树/石障碍
+    this._drawObstacles(ctx, state, ui, queue);       // v0.22：未清理的树/石障碍（Demo 通路）
+    this._drawLongTermObstacles(ctx, state, ui, queue); // v0.78 P0-B：长线障碍 110 个
     this._drawFarm(ctx, state, ui, queue);            // 玩法地块（覆盖定稿核心农田位置）
     this._drawSceneProps(ctx, state, ui, queue);      // 粮仓/仓库/加工坊/订单板入口
     this._drawPlacedBuildings(ctx, state, ui, queue); // 商店购买的建筑（可长按重摆）
@@ -473,6 +475,40 @@ class RenderSystem {
           c.globalAlpha = pulse;
           fillRoundRect(c, bx - 20, by - 11, 40, 22, 11, 'rgba(255,250,230,0.95)');
           drawText(c, '可清理', bx, by, { size: 10, color: '#7A5A2A', weight: 'bold' });
+          c.restore();
+        },
+      });
+    }
+  }
+
+  /**
+   * v0.78 P0-B：长线障碍（110 个/5 种）绘制 + 点击热区注册。
+   * 热区用世界坐标（与 _tileCenters/_bottomRects 一致），美术绘制时加 viewOrigin 偏移。
+   * 与 Demo 的 3 个障碍（_drawObstacles）完全隔离。
+   */
+  _drawLongTermObstacles(ctx, state, ui, queue) {
+    ui._obstacleRects = {};
+    if (typeof state.getRemainingLongTermObstacles !== 'function') return;
+    const wc = getGameConfig().world;
+    const ax = (wx) => wx + (wc.viewOriginX ?? 667);
+    const ay = (wy) => wy + (wc.viewOriginY ?? 384);
+    const t = ui?.time || 0;
+    const remaining = state.getRemainingLongTermObstacles();
+    for (const o of remaining) {
+      const r = o.r || 36;
+      // 世界坐标热区（点击命中用），足够大的触摸区
+      ui._obstacleRects[o.id] = { x: o.cx - r, y: o.cy - r * 1.6, w: r * 2, h: r * 2.3, key: o.id };
+      queue.push({
+        depth: o.cy,
+        draw: (c) => {
+          drawClearableObstacles(c, [o]);
+          // 「可清理」脉冲标：仅在该障碍进入视口时绘制由裁剪自然处理
+          const pulse = 0.7 + Math.sin(t * 2 + o.cx) * 0.12;
+          c.save();
+          c.globalAlpha = pulse;
+          fillRoundRect(c, ax(o.cx) - 24, ay(o.cy) - (o.kind === 'bigTree' ? 100 : 44), 48, 20, 10, 'rgba(255,250,230,0.92)');
+          drawText(c, '点击清理', ax(o.cx), ay(o.cy) - (o.kind === 'bigTree' ? 90 : 34),
+            { size: 10, color: '#7A5A2A', weight: 'bold' });
           c.restore();
         },
       });
@@ -1513,21 +1549,26 @@ class RenderSystem {
     const lv = state.getLevelInfo().level;
     const crops = Object.values(getCrops());
     ui._plantRects = {};
-    // 横向卡片：每张宽 108、高 104，间距 10，整体在面板内居中
-    const cardW = 108, cardH = 104, gap = 10;
-    const totalW = crops.length * cardW + (crops.length - 1) * gap;
+    // v0.78：作物 3→10，横向铺开会溢出屏幕（10×108=1162px > 400px）。
+    // 改为每页 3 张卡片 + 翻页；ui.plantPage 存页码，默认第 0 页含小麦（守卫与手感都不变）。
+    const perPage = 3;
+    const pageCount = Math.max(1, Math.ceil(crops.length / perPage));
+    const page = Math.min(Math.max(0, Number(ui.plantPage) || 0), pageCount - 1);
+    ui.plantPage = page;
+    const pageCrops = crops.slice(page * perPage, (page + 1) * perPage);
+    const cardW = 108, cardH = 104, gap = 14;
+    const totalW = pageCrops.length * cardW + (pageCrops.length - 1) * gap;
     const startX = (DESIGN_W - totalW) / 2;
     const cardY = py + 60;
-    crops.forEach((crop, i) => {
+    pageCrops.forEach((crop, i) => {
       const cx = startX + i * (cardW + gap);
       const stock = state.player.getGood(crop.id);
       const levelLocked = !isUnlocked('crop', crop.id, lv);
       const locked = levelLocked || stock < 1;
       fillRoundRect(ctx, cx, cardY, cardW, cardH, 14, locked ? '#E4DFD3' : '#FFF4DC');
       strokeRoundRect(ctx, cx, cardY, cardW, cardH, 14, locked ? '#CFC7B6' : '#E0B96A', 2);
-      // 作物色块椭圆（用成熟色代表该作物）
       fillCircle(ctx, cx + cardW / 2, cardY + 34, 22, locked ? '#D4CDBE' : crop.stageColors[2]);
-      drawText(ctx, crop.stageColors[2] === '#F5C542' ? '🌾' : (crop.id === 'carrot' ? '🥕' : '🌽'),
+      drawText(ctx, crop.icon || (crop.id === 'wheat' ? '🌾' : crop.id === 'carrot' ? '🥕' : '🌽'),
         cx + cardW / 2, cardY + 34, { size: 24 });
       drawText(ctx, crop.name, cx + cardW / 2, cardY + 68, {
         size: 14, color: locked ? '#9A9182' : '#4A3B2A', weight: 'bold',
@@ -1539,9 +1580,20 @@ class RenderSystem {
       });
       if (!locked) ui._plantRects[crop.id] = { x: cx, y: cardY, w: cardW, h: cardH };
     });
+    // 翻页控件（左右箭头，命中区 44px；点击只切页不播种）
+    ui._plantPager = { prev: null, next: null, page, pageCount };
+    if (page > 0) {
+      drawText(ctx, '◀', 24, cardY + cardH / 2, { size: 24, color: '#4A3B2A' });
+      ui._plantPager.prev = { x: 6, y: cardY + cardH / 2 - 22, w: 44, h: 44 };
+    }
+    if (page < pageCount - 1) {
+      drawText(ctx, '▶', DESIGN_W - 24, cardY + cardH / 2, { size: 24, color: '#4A3B2A' });
+      ui._plantPager.next = { x: DESIGN_W - 50, y: cardY + cardH / 2 - 22, w: 44, h: 44 };
+    }
+    drawText(ctx, `${page + 1}/${pageCount}`, DESIGN_W / 2, py + ph - 34, { size: 11, color: getGameConfig().colors.textLight });
     // 关闭按钮（44px 命中区）
-    drawText(ctx, '✕ 关闭', DESIGN_W / 2, py + ph - 20, { size: 12, color: getGameConfig().colors.textLight });
-    ui._modalClose = { x: DESIGN_W / 2 - 50, y: py + ph - 46, w: 100, h: 44 };
+    drawText(ctx, '✕ 关闭', DESIGN_W / 2, py + ph - 16, { size: 12, color: getGameConfig().colors.textLight });
+    ui._modalClose = { x: DESIGN_W / 2 - 50, y: py + ph - 44, w: 100, h: 44 };
   }
 
   /**
@@ -1677,13 +1729,77 @@ class RenderSystem {
   }
 
   /**
+   * v0.78 P0-B：清障面板（点长线障碍 → 底部操作栏）。
+   * 显示障碍类型/所需工具/持有量，以及滑动清理进度条。
+   * 真正的清理由 InputSystem 的 obstacleClear 手势累计滑动完成后调用 clearLongTermObstacle。
+   */
+  _drawObstaclePanel(ctx, state, ui) {
+    const colors = getGameConfig().colors;
+    const view = ui._obstacleView;
+    const { px, py, pw, contentTop } = this._drawActionBar(ctx, ui, {
+      title: view ? `${view.icon} ${view.kindName}` : '清理障碍', ph: 260,
+      subtitle: '按住面板并左右滑动即可清理',
+    });
+    if (!view) {
+      drawText(ctx, '障碍数据已失效', DESIGN_W / 2, contentTop + 40, { size: 13, color: colors.textLight });
+      return;
+    }
+    const prog = state.getExpansionProgress();
+    drawText(ctx, `长线清障进度 ${prog.cleared}/${prog.total}`, DESIGN_W / 2, contentTop + 16,
+      { size: 11, color: colors.textLight });
+    const toolIcon = getGood(view.tool)?.icon || '🛠️';
+    const toolOk = view.canClear;
+    fillRoundRect(ctx, px + 16, contentTop + 34, pw - 32, 52, 10, toolOk ? '#EAF3DE' : '#FCEBEB');
+    drawText(ctx, `${toolIcon} ${view.toolName}`, px + 30, contentTop + 52,
+      { size: 14, color: '#4A3B2A', align: 'left', weight: 'bold' });
+    drawText(ctx, toolOk ? `持有 ×${view.have} · 可以清理` : view.reason, px + 30, contentTop + 72,
+      { size: 11, color: toolOk ? '#3B6D11' : '#A32D2D', align: 'left' });
+    // 滑动进度条：ui._obstacleSwipeProgress ∈ [0,1]，达标后自动清理
+    const swipe = Math.max(0, Math.min(1, Number(ui._obstacleSwipeProgress) || 0));
+    drawProgressBar(ctx, px + 16, contentTop + 106, pw - 32, 14, swipe,
+      'rgba(0,0,0,0.16)', toolOk ? '#639922' : '#B4B2A9');
+    drawText(ctx, toolOk ? `滑动清理 ${Math.round(swipe * 100)}%` : '缺少工具，无法清理',
+      DESIGN_W / 2, contentTop + 140, { size: 12, color: colors.textLight });
+  }
+
+  /**
+   * v0.78 P1：仓储升级按钮 + 成本/缺口提示。
+   * 视觉高度与热区对齐（44px），避免热区压到下方道具卡；
+   * 材料与金币缺口直接展示，让"卡住玩家"有明确目标而不是一个无说明的按钮。
+   */
+  _drawStorageUpgrade(ctx, state, ui, store, px, py, pw, rectKey) {
+    const up = state.getStorageUpgradeView?.(store);
+    const lv = state.getStorageLevel?.(store) || 1;
+    const ready = !!up?.canUpgrade;
+    const labelName = store === 'granary' ? '粮仓' : '仓库';
+    const fillColor = ready
+      ? (store === 'granary' ? '#C0DD97' : '#B5D4F4')
+      : '#E8E2D5';
+    fillRoundRect(ctx, px + 18, py + 92, pw - 36, 44, 8, fillColor);
+    drawText(ctx,
+      up?.maxed ? `${labelName} Lv${lv} · 已满级` : ready ? `⬆ 升级${labelName}（材料齐全）` : `⬆ 升级${labelName}`,
+      DESIGN_W / 2, py + 114, { size: 13, color: '#4A3B2A', weight: ready ? 'bold' : 'normal' });
+    ui[rectKey] = { x: px + 18, y: py + 92, w: pw - 36, h: 44 };
+    if (up && !up.maxed) {
+      const cost = Object.entries(up.goods || {}).map(([g, n]) => {
+        const short = up.missingGoods?.[g] || 0;
+        return `${getGood(g)?.name || g}×${n}${short ? `(缺${short})` : ''}`;
+      }).join(' ');
+      drawText(ctx, `升级 Lv${up.targetLevel} · 容量 ${up.newCapacity} · ${up.gold}金币`,
+        DESIGN_W / 2, py + 151, { size: 11, color: '#6B5B49' });
+      drawText(ctx, `材料 ${cost}`, DESIGN_W / 2, py + 167,
+        { size: 10, color: up.goldShort > 0 ? '#A33B2A' : '#6B5B49' });
+    }
+  }
+
+  /**
    * v0.47：粮仓恢复 v0.45 之前的居中弹窗模式（系统默认建筑，只读库存）。
    * 只存农作物，收获自动入仓、播种直接扣仓；顶部显示容量条，不提供出售。
    */
   _drawGranaryPanel(ctx, state, ui) {
     const colors = getGameConfig().colors;
     this._drawModalBg(ctx);
-    const pw = DESIGN_W - 32, ph = 400, px = 16, py = (this.viewH - ph) / 2;
+    const pw = DESIGN_W - 32, ph = 440, px = 16, py = (this.viewH - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '🌾 粮仓 · 农作物', DESIGN_W / 2, py + 26, { size: 18, color: '#4A3B2A', weight: 'bold' });
@@ -1693,13 +1809,15 @@ class RenderSystem {
     drawProgressBar(ctx, px + 18, py + 60, pw - 36, 8, cap ? used / cap : 0, 'rgba(0,0,0,0.18)', '#D9A441');
     drawText(ctx, `库容 ${used}/${cap}`, px + 18, py + 80,
       { size: 11, color: used >= cap ? '#A33B2A' : colors.textLight, align: 'left' });
+    // v0.78 P0-C：粮仓升级按钮 + 成本/缺口提示
+    this._drawStorageUpgrade(ctx, state, ui, 'granary', px, py, pw, '_granaryUpgradeRect');
 
     const entries = state.player.getItems('granary');
     if (entries.length === 0) {
-      drawText(ctx, '粮仓空空的，快去收获吧！', DESIGN_W / 2, py + 170, { size: 13, color: colors.textLight });
+      drawText(ctx, '粮仓空空的，快去收获吧！', DESIGN_W / 2, py + 210, { size: 13, color: colors.textLight });
     } else {
-      entries.slice(0, 5).forEach(([good, qty], i) => {
-        const cx = px + 16, cy = py + 116 + i * 46, cw = pw - 32, ch = 42;
+      entries.slice(0, 4).forEach(([good, qty], i) => {
+        const cx = px + 16, cy = py + 186 + i * 46, cw = pw - 32, ch = 42;
         fillRoundRect(ctx, cx, cy, cw, ch, 10, '#F8EFD8');
         drawText(ctx, getGood(good)?.icon || '📦', cx + 15, cy + 21, { size: 16, align: 'left' });
         drawText(ctx, getGood(good)?.name || good, cx + 40, cy + 22, { size: 13, color: '#4A3B2A', align: 'left', weight: 'bold' });
@@ -1718,7 +1836,7 @@ class RenderSystem {
   _drawInventoryPanel(ctx, state, ui) {
     const colors = getGameConfig().colors;
     this._drawModalBg(ctx);
-    const pw = DESIGN_W - 32, ph = 400, px = 16, py = (this.viewH - ph) / 2;
+    const pw = DESIGN_W - 32, ph = 440, px = 16, py = (this.viewH - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '📦 仓库 · 道具', DESIGN_W / 2, py + 26, { size: 18, color: '#4A3B2A', weight: 'bold' });
@@ -1728,14 +1846,16 @@ class RenderSystem {
     drawProgressBar(ctx, px + 18, py + 60, pw - 36, 8, cap ? used / cap : 0, 'rgba(0,0,0,0.18)', '#2E6FA8');
     drawText(ctx, `库容 ${used}/${cap}`, px + 18, py + 80,
       { size: 11, color: used >= cap ? '#A33B2A' : colors.textLight, align: 'left' });
+    // v0.78 P0-C：仓库升级按钮 + 成本/缺口提示
+    this._drawStorageUpgrade(ctx, state, ui, 'warehouse', px, py, pw, '_inventoryUpgradeRect');
 
     // v0.67：种子道具已整体移除，仓库恢复按入库顺序展示，不再需要种子优先排序
     const entries = state.player.getItems('warehouse');
     if (entries.length === 0) {
-      drawText(ctx, '仓库空空的，农产品会存入粮仓', DESIGN_W / 2, py + 170, { size: 13, color: colors.textLight });
+      drawText(ctx, '仓库空空的，农产品会存入粮仓', DESIGN_W / 2, py + 210, { size: 13, color: colors.textLight });
     } else {
-      entries.slice(0, 5).forEach(([good, qty], i) => {
-        const cx = px + 16, cy = py + 116 + i * 46, cw = pw - 32, ch = 42;
+      entries.slice(0, 4).forEach(([good, qty], i) => {
+        const cx = px + 16, cy = py + 186 + i * 46, cw = pw - 32, ch = 42;
         fillRoundRect(ctx, cx, cy, cw, ch, 10, '#F8EFD8');
         drawText(ctx, getGood(good)?.icon || '📦', cx + 15, cy + 21, { size: 16, align: 'left' });
         drawText(ctx, getGood(good)?.name || good, cx + 40, cy + 22, { size: 13, color: '#4A3B2A', align: 'left', weight: 'bold' });

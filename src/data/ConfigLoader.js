@@ -10,6 +10,19 @@ import {
   GAME, CROPS, RECIPES, FEED_RECIPES, GOODS, STALL_ITEMS, ITEM_TYPES, ORDERS, LEVELS, ANIMALS,
   BUILDING_CATEGORIES, SHOP_ITEMS, UNLOCKS,
 } from './configs.js';
+import {
+  OBSTACLE_KINDS, CLEAR_TOOLS, LONG_TERM_OBSTACLES, getObstacleStats, getStorageUpgrades,
+} from './expansion.js';
+
+/** v0.78 P0-B：长线清障配置（110 障碍 / 5 工具） */
+export function getExpansionConfig() {
+  return { obstacleKinds: OBSTACLE_KINDS, clearTools: CLEAR_TOOLS, obstacles: LONG_TERM_OBSTACLES };
+}
+export function getObstacleKind(kind) { return OBSTACLE_KINDS[kind] || null; }
+export function getLongTermObstacles() { return LONG_TERM_OBSTACLES; }
+export function getObstacleKindStats() { return getObstacleStats(); }
+// v0.78 P0-C：getStorageUpgrades 直接从 expansion.js 重导出，供 ConfigLoader 消费者统一访问
+export { getStorageUpgrades };
 
 /** 全局游戏配置 */
 export function getGameConfig() { return GAME; }
@@ -25,6 +38,12 @@ export function getDemoStep(step) { return (GAME.demo.steps || []).find(s => s.i
 
 /** v0.48：生产建筑队列配置（初始 3 / 最多 5 / 钻石解锁价） */
 export function getProductionConfig() { return GAME.production; }
+
+/** v0.78 P1：后台统计配置（开关 / 批次 / 云函数名） */
+export function getAnalyticsConfig() {
+  return { enabled: true, useCloud: true, functionName: 'hfAnalytics', batchSize: 20,
+    flushIntervalMs: 15000, maxQueue: 200, ...(GAME.analytics || {}) };
+}
 
 /** v0.54：社交系统配置（云端接入 / 每日限购 / 摊位商品 / 系统好友摩若） */
 export function getSocialConfig() { return GAME.social || {}; }
@@ -247,7 +266,7 @@ export function getUnlocksAtLevel(level) {
 export default {
   getGameConfig, getDemoConfig, getDemoSteps, getDemoStep, getBuildConfig, getCrops, getCrop, getRecipes, getRecipe,
   getFeedRecipes, getFeedRecipe, getAnimalFeedGood, getFeedGoodName,
-  getSocialConfig, getMoruoConfig, getStallGoods,
+  getAnalyticsConfig, getSocialConfig, getMoruoConfig, getStallGoods,
   getStallSlotConfig, getStallItemConfig, getNewspaperConfig, getGoodUnlockLevel,
   getMoruoMessageConfig,
   getGoods, getGood, getItemTypes, getItemType, getStoreOf,

@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import GameState from '../src/game/GameState.js';
 import RenderSystem from '../src/system/RenderSystem.js';
 import SaveSystem from '../src/system/SaveSystem.js';
+import { getLevels } from '../src/data/ConfigLoader.js';
 
 const _memStore = new Map();
 globalThis.localStorage = {
@@ -115,7 +116,9 @@ test('经验进度随累计经验增长，升级后按新等级重新计算', ()
 
 test('满级时经验进度条封顶，不留空槽', () => {
   const h = makeHarness();
-  h.state.player.addExp(400); // 达到最高等级 5
+  // v0.78：等级上限 5→60，满级门槛从 LEVELS 动态读取，不再写死 400 exp
+  const maxExp = getLevels().at(-1).expNeeded;
+  h.state.player.addExp(maxExp);
   h.draw();
   const info = h.state.getLevelInfo();
   assert.equal(info.next, null, '已达满级');

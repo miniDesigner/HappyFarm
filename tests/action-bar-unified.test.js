@@ -105,13 +105,13 @@ test('v0.47：粮仓 / 仓库恢复居中弹窗，与住房 / 订单同形态', 
   }
 });
 
-test('v0.47：粮仓 / 仓库弹窗为旧版 400px 高、左右留白 16px', () => {
+test('v0.78：粮仓 / 仓库弹窗 440px 高（含升级成本提示），左右留白 16px', () => {
   const h = makeHarness();
   for (const panel of ['granary', 'inventory']) {
     h.ui.panel = panel;
     h.redraw();
-    assert.deepEqual(h.ui._modalRect, { x: 16, y: 160, w: 368, h: 400 });
-    assert.deepEqual(h.ui._modalClose, { x: 150, y: 512, w: 100, h: 44 });
+    assert.deepEqual(h.ui._modalRect, { x: 16, y: 140, w: 368, h: 440 });
+    assert.deepEqual(h.ui._modalClose, { x: 150, y: 532, w: 100, h: 44 });
   }
 });
 

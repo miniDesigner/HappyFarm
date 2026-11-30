@@ -615,6 +615,18 @@ class InputSystem {
       return;
     }
     if (ui.panel === 'plant') {
+      // v0.78：作物扩到 10 种后播种面板分页，先处理左右翻页（命中优先于卡片）
+      const pager = ui._plantPager;
+      if (pager) {
+        if (pager.prev && pointInRect(dx, dy, pager.prev.x, pager.prev.y, pager.prev.w, pager.prev.h)) {
+          ui.plantPage = Math.max(0, (ui.plantPage || 0) - 1);
+          return; // 游戏循环下一帧自动重绘
+        }
+        if (pager.next && pointInRect(dx, dy, pager.next.x, pager.next.y, pager.next.w, pager.next.h)) {
+          ui.plantPage = (ui.plantPage || 0) + 1;
+          return;
+        }
+      }
       for (const [cropId, rect] of Object.entries(ui._plantRects || {})) {
         if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
           // 点选种子卡片：只播种当前选中的那一块地，不进入常驻播种模式
@@ -814,6 +826,13 @@ class InputSystem {
       return;
     }
     if (ui.panel === 'granary') {
+      // v0.78 P0-C：粮仓升级按钮（材料/金币校验在 GameState，缺料明确提示）
+      const ur = ui._granaryUpgradeRect;
+      if (ur && pointInRect(dx, dy, ur.x, ur.y, ur.w, ur.h)) {
+        const r = state.upgradeStorage('granary');
+        ui.toast = { text: r.msg, remaining: 2.2 };
+        return;
+      }
       // v0.9：粮仓只做库存展示，无出售入口；道具消耗统一走订单 / 任务 / 好友交易
       return;
     }
@@ -829,6 +848,13 @@ class InputSystem {
       return;
     }
     if (ui.panel === 'inventory') {
+      // v0.78 P0-C：仓库升级按钮
+      const ur = ui._inventoryUpgradeRect;
+      if (ur && pointInRect(dx, dy, ur.x, ur.y, ur.w, ur.h)) {
+        const r = state.upgradeStorage('warehouse');
+        ui.toast = { text: r.msg, remaining: 2.2 };
+        return;
+      }
       // v0.12：仓库只展示库存，无出售、无商店跳转；道具消耗走订单 / 任务 / 好友交易
       return;
     }
@@ -982,6 +1008,18 @@ class InputSystem {
       ui.panel = 'newspaper';
       state.refreshNewspaper();
       return;
+    }
+
+    // v0.78 P0-B：长线障碍点击 → 打开清障面板（世界坐标热区，优先于普通地块）
+    const wObs = this._worldAt(dx, dy);
+    for (const [obsId, rect] of Object.entries(ui._obstacleRects || {})) {
+      if (pointInRect(wObs.x, wObs.y, rect.x, rect.y, rect.w, rect.h)) {
+        ui._obstacleId = obsId;
+        ui._obstacleView = state.getObstacleView(obsId);
+        ui._obstacleSwipeProgress = 0;
+        ui.panel = 'obstacle';
+        return;
+      }
     }
 
     // 2) 场景部件入口（粮仓/仓库/工坊/饲料厂/养殖舍/订单板）
@@ -1364,6 +1402,17 @@ class InputSystem {
         }
       }
       if (this.ui.panel) {
+        // v0.78 P0-B：清障面板内起手 → 进入滑动清理模式（累计横向距离）
+        if (this.ui.panel === 'obstacle') {
+          const mr = ui._modalRect;
+          if (mr && pointInRect(p.x, p.y, mr.x, mr.y, mr.w, mr.h)) {
+            gesture.mode = 'obstacleClear';
+            gesture.clearStartX = p.x;
+            gesture.clearLastX = p.x;
+            gesture.clearTotal = 0;
+            return;
+          }
+        }
         // 种子栏：从种子卡片起手 → 拖出播种（点=单种，拖=连种）
         if (this.ui.panel === 'plant') {
           const seedId = this._plantCardAt(p.x, p.y);
@@ -1466,6 +1515,27 @@ class InputSystem {
       }
       if (gesture.mode === 'habitatDrag') {
         this._habitatDragMove(p.x, p.y);
+        return;
+      }
+      // v0.78 P0-B：滑动清理——累计横向位移，达阈值自动扣工具清障
+      if (gesture.mode === 'obstacleClear') {
+        const view = ui._obstacleView;
+        if (!view || !view.canClear) return;
+        const dxStep = Math.abs(p.x - gesture.clearLastX);
+        gesture.clearLastX = p.x;
+        gesture.clearTotal += dxStep;
+        // 所需总滑动距离 = 单次阈值 × swipes（大树/大石块需要更多次）
+        const needPx = 90 * (view.swipes || 2);
+        ui._obstacleSwipeProgress = Math.min(1, gesture.clearTotal / needPx);
+        if (gesture.clearTotal >= needPx) {
+          const r = state.clearLongTermObstacle(ui._obstacleId);
+          ui.toast = { text: r.msg, remaining: 1.8 };
+          ui.panel = null;
+          ui._obstacleId = null;
+          ui._obstacleView = null;
+          ui._obstacleSwipeProgress = 0;
+          gesture.mode = 'ui';
+        }
         return;
       }
       if (gesture.mode === 'place') {

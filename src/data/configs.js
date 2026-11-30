@@ -305,6 +305,20 @@ export const GAME = {
     queueUnlockDiamonds: [10, 20], // 依次解锁第 4、第 5 条
   },
   /**
+   * v0.78 P1：后台统计（轻量埋点）
+   * 设计原则：统计永远不能影响游戏——无 wx 云只写内存不联网；enabled=false 完全不记录；
+   * 云函数 hfAnalytics 未部署时静默失败，不弹窗、不阻塞、不进存档。
+   * 云函数统一入口约定 data.action='track'，data.events=[{event,ts,payload}]。
+   */
+  analytics: {
+    enabled: true,
+    useCloud: true,        // 仅 wx 云可用时上传，浏览器预览永远本地模式
+    functionName: 'hfAnalytics',
+    batchSize: 20,         // 满 20 条立即上传
+    flushIntervalMs: 15000, // 未满批次的兜底上报间隔
+    maxQueue: 200,         // 队列上限，超出丢最旧，避免长会话无限增长
+  },
+  /**
    * v0.54 社交系统：好友 + 摊位（参考卡通农场 / QQ 农场）
    * cloud.enabled=false 或未填 env 时自动降级为本地模式，只保留系统好友摩若；
    * 真机接入只需：填 env → 部署 hfSocial 云函数 → enabled=true。
@@ -389,6 +403,43 @@ export const CROPS = {
     growTime: 50, yield: 2, sellPrice: 15, exp: 3,
     stageColors: ['#A8D06A', '#B7D43A', '#FFD84D'],
   },
+  // v0.78 P0-A：v0.72 半年内容蓝图落地。基础作物 3→10，每种对应一条加工链，
+  // 无孤立作物。growTime 沿用 Demo 快速验证口径（越高级相对越快，避免长线等待）。
+  tomato: {
+    id: 'tomato', name: '番茄', unlockLevel: 6,
+    growTime: 70, yield: 2, sellPrice: 25, exp: 5,
+    stageColors: ['#A8D06A', '#7FBF4A', '#E8452B'],
+  },
+  sugarcane: {
+    id: 'sugarcane', name: '甘蔗', unlockLevel: 10,
+    growTime: 90, yield: 2, sellPrice: 20, exp: 6,
+    stageColors: ['#A8D06A', '#9BC44A', '#C9A24B'],
+  },
+  cotton: {
+    id: 'cotton', name: '棉花', unlockLevel: 14,
+    growTime: 110, yield: 2, sellPrice: 30, exp: 7,
+    stageColors: ['#A8D06A', '#8FC98A', '#F2F0E6'],
+  },
+  strawberry: {
+    id: 'strawberry', name: '草莓', unlockLevel: 20,
+    growTime: 130, yield: 2, sellPrice: 60, exp: 10,
+    stageColors: ['#A8D06A', '#7FC25A', '#E23B52'],
+  },
+  coffee: {
+    id: 'coffee', name: '咖啡豆', unlockLevel: 30,
+    growTime: 150, yield: 2, sellPrice: 120, exp: 12,
+    stageColors: ['#A8D06A', '#7F9F4A', '#6B3F24'],
+  },
+  grape: {
+    id: 'grape', name: '葡萄', unlockLevel: 36,
+    growTime: 170, yield: 2, sellPrice: 60, exp: 12,
+    stageColors: ['#A8D06A', '#8FC44A', '#8E4FA8'],
+  },
+  mulberry: {
+    id: 'mulberry', name: '桑叶', unlockLevel: 26,
+    growTime: 120, yield: 3, sellPrice: 35, exp: 9,
+    stageColors: ['#A8D06A', '#6FA83A', '#3F7C32'],
+  },
 };
 
 /**
@@ -405,6 +456,185 @@ export const RECIPES = {
     id: 'carrotcake', name: '胡萝卜蛋糕', unlockLevel: 4,
     inputs: { carrot: 2, wheat: 1 }, output: 'carrotcake', outputAmount: 1,
     processTime: 30, sellPrice: 45, exp: 7, color: '#E8923A',
+  },
+  // ===== v0.78 P0-A：v0.72 十一链加工品（新增 33 个，含现有 2 个共 35 配方）=====
+  // 铁律：配方 key = id = output（collectProcess 用产物 ID 反查经验）；每级 2 份下级→1 份本级；
+  // 商店固定价，sellPrice 为参考价不参与定价；交叉依赖（婚礼蛋糕/拿铁）强制多链经营。
+  // —— 谷物链（教学链，现有 bread 保留原配方，旁路不删）——
+  flour: {
+    id: 'flour', name: '面粉', unlockLevel: 1,
+    inputs: { wheat: 2 }, output: 'flour', outputAmount: 1,
+    processTime: 12, sellPrice: 8, exp: 2, color: '#E8D9A8',
+  },
+  dough: {
+    id: 'dough', name: '面团', unlockLevel: 2,
+    inputs: { flour: 2 }, output: 'dough', outputAmount: 1,
+    processTime: 15, sellPrice: 18, exp: 3, color: '#EBD8B0',
+  },
+  cake: {
+    id: 'cake', name: '蛋糕', unlockLevel: 8,
+    inputs: { bread: 2, sugar: 1 }, output: 'cake', outputAmount: 1,
+    processTime: 30, sellPrice: 95, exp: 12, color: '#F2B8C6',
+  },
+  weddingCake: {
+    id: 'weddingCake', name: '婚礼蛋糕', unlockLevel: 20,
+    inputs: { cake: 2, cream: 1 }, output: 'weddingCake', outputAmount: 1,
+    processTime: 45, sellPrice: 240, exp: 25, color: '#F7E6F0',
+  },
+  // —— 胡萝卜链（现有 carrotcake 保留原配方）——
+  carrotJuice: {
+    id: 'carrotJuice', name: '胡萝卜汁', unlockLevel: 2,
+    inputs: { carrot: 2 }, output: 'carrotJuice', outputAmount: 1,
+    processTime: 15, sellPrice: 22, exp: 4, color: '#F2903A',
+  },
+  carrotPie: {
+    id: 'carrotPie', name: '胡萝卜派', unlockLevel: 24,
+    inputs: { carrotcake: 2 }, output: 'carrotPie', outputAmount: 1,
+    processTime: 30, sellPrice: 130, exp: 15, color: '#D97A24',
+  },
+  // —— 玉米链 ——
+  cornFlour: {
+    id: 'cornFlour', name: '玉米粉', unlockLevel: 2,
+    inputs: { corn: 2 }, output: 'cornFlour', outputAmount: 1,
+    processTime: 15, sellPrice: 38, exp: 5, color: '#EBC75B',
+  },
+  cornFlakes: {
+    id: 'cornFlakes', name: '玉米片', unlockLevel: 8,
+    inputs: { cornFlour: 2 }, output: 'cornFlakes', outputAmount: 1,
+    processTime: 20, sellPrice: 90, exp: 10, color: '#F0D06A',
+  },
+  mixedFeed: {
+    id: 'mixedFeed', name: '混合饲料', unlockLevel: 18,
+    inputs: { cornFlakes: 2 }, output: 'mixedFeed', outputAmount: 1,
+    processTime: 25, sellPrice: 200, exp: 16, color: '#C9A84A',
+  },
+  // —— 番茄链 ——
+  tomatoSauce: {
+    id: 'tomatoSauce', name: '番茄酱', unlockLevel: 6,
+    inputs: { tomato: 2 }, output: 'tomatoSauce', outputAmount: 1,
+    processTime: 15, sellPrice: 60, exp: 7, color: '#D8402A',
+  },
+  pastaSauce: {
+    id: 'pastaSauce', name: '意面酱', unlockLevel: 12,
+    inputs: { tomatoSauce: 2 }, output: 'pastaSauce', outputAmount: 1,
+    processTime: 20, sellPrice: 140, exp: 14, color: '#C0362A',
+  },
+  pizza: {
+    id: 'pizza', name: '披萨', unlockLevel: 30,
+    inputs: { pastaSauce: 2 }, output: 'pizza', outputAmount: 1,
+    processTime: 30, sellPrice: 330, exp: 22, color: '#E8A83A',
+  },
+  // —— 甘蔗链 ——
+  sugar: {
+    id: 'sugar', name: '糖', unlockLevel: 10,
+    inputs: { sugarcane: 2 }, output: 'sugar', outputAmount: 1,
+    processTime: 15, sellPrice: 48, exp: 6, color: '#F5F0E4',
+  },
+  syrup: {
+    id: 'syrup', name: '糖浆', unlockLevel: 16,
+    inputs: { sugar: 2 }, output: 'syrup', outputAmount: 1,
+    processTime: 20, sellPrice: 115, exp: 11, color: '#C68A38',
+  },
+  candy: {
+    id: 'candy', name: '糖果', unlockLevel: 28,
+    inputs: { syrup: 2 }, output: 'candy', outputAmount: 1,
+    processTime: 25, sellPrice: 270, exp: 18, color: '#F28AB0',
+  },
+  // —— 棉花链 ——
+  cottonThread: {
+    id: 'cottonThread', name: '棉线', unlockLevel: 14,
+    inputs: { cotton: 2 }, output: 'cottonThread', outputAmount: 1,
+    processTime: 15, sellPrice: 72, exp: 8, color: '#EDE9DC',
+  },
+  fabric: {
+    id: 'fabric', name: '布料', unlockLevel: 20,
+    inputs: { cottonThread: 2 }, output: 'fabric', outputAmount: 1,
+    processTime: 20, sellPrice: 170, exp: 14, color: '#DCD8C8',
+  },
+  clothing: {
+    id: 'clothing', name: '服饰', unlockLevel: 34,
+    inputs: { fabric: 2 }, output: 'clothing', outputAmount: 1,
+    processTime: 30, sellPrice: 400, exp: 24, color: '#7C9BC4',
+  },
+  // —— 草莓链 ——
+  strawberryJam: {
+    id: 'strawberryJam', name: '草莓酱', unlockLevel: 20,
+    inputs: { strawberry: 2 }, output: 'strawberryJam', outputAmount: 1,
+    processTime: 15, sellPrice: 145, exp: 13, color: '#D8324E',
+  },
+  strawberryCake: {
+    id: 'strawberryCake', name: '草莓蛋糕', unlockLevel: 28,
+    inputs: { strawberryJam: 2 }, output: 'strawberryCake', outputAmount: 1,
+    processTime: 25, sellPrice: 350, exp: 20, color: '#EE8FA8',
+  },
+  strawberryGift: {
+    id: 'strawberryGift', name: '草莓礼盒', unlockLevel: 38,
+    inputs: { strawberryCake: 2 }, output: 'strawberryGift', outputAmount: 1,
+    processTime: 30, sellPrice: 820, exp: 32, color: '#F4C2D0',
+  },
+  // —— 咖啡链 ——
+  coffeePowder: {
+    id: 'coffeePowder', name: '咖啡粉', unlockLevel: 30,
+    inputs: { coffee: 2 }, output: 'coffeePowder', outputAmount: 1,
+    processTime: 18, sellPrice: 290, exp: 20, color: '#7A4B2A',
+  },
+  coffeeDrink: {
+    id: 'coffeeDrink', name: '咖啡', unlockLevel: 36,
+    inputs: { coffeePowder: 2 }, output: 'coffeeDrink', outputAmount: 1,
+    processTime: 22, sellPrice: 700, exp: 26, color: '#52301C',
+  },
+  latte: {
+    id: 'latte', name: '拿铁', unlockLevel: 44,
+    inputs: { coffeeDrink: 2, cream: 1 }, output: 'latte', outputAmount: 1,
+    processTime: 30, sellPrice: 1680, exp: 40, color: '#C8A06A',
+  },
+  // —— 葡萄链 ——
+  grapeJuice: {
+    id: 'grapeJuice', name: '葡萄汁', unlockLevel: 36,
+    inputs: { grape: 2 }, output: 'grapeJuice', outputAmount: 1,
+    processTime: 15, sellPrice: 145, exp: 13, color: '#9B5AB5',
+  },
+  wine: {
+    id: 'wine', name: '葡萄酒', unlockLevel: 42,
+    inputs: { grapeJuice: 2 }, output: 'wine', outputAmount: 1,
+    processTime: 25, sellPrice: 350, exp: 20, color: '#7A2E42',
+  },
+  agedWine: {
+    id: 'agedWine', name: '陈年酒', unlockLevel: 50,
+    inputs: { wine: 2 }, output: 'agedWine', outputAmount: 1,
+    processTime: 40, sellPrice: 840, exp: 32, color: '#5A2030',
+  },
+  // —— 牛奶链（牛奶为现有动物产物）——
+  cream: {
+    id: 'cream', name: '奶油', unlockLevel: 4,
+    inputs: { milk: 2 }, output: 'cream', outputAmount: 1,
+    processTime: 15, sellPrice: 36, exp: 6, color: '#F5F0DC',
+  },
+  cheese: {
+    id: 'cheese', name: '奶酪', unlockLevel: 12,
+    inputs: { cream: 2 }, output: 'cheese', outputAmount: 1,
+    processTime: 25, sellPrice: 90, exp: 11, color: '#F0D060',
+  },
+  butter: {
+    id: 'butter', name: '黄油', unlockLevel: 26,
+    inputs: { cheese: 2 }, output: 'butter', outputAmount: 1,
+    processTime: 30, sellPrice: 220, exp: 17, color: '#F2D878',
+  },
+  // —— 羊毛链（羊毛为现有动物产物）——
+  yarn: {
+    id: 'yarn', name: '毛线', unlockLevel: 5,
+    inputs: { wool: 2 }, output: 'yarn', outputAmount: 1,
+    processTime: 15, sellPrice: 55, exp: 7, color: '#E8DCC8',
+  },
+  scarf: {
+    id: 'scarf', name: '围巾', unlockLevel: 16,
+    inputs: { yarn: 2 }, output: 'scarf', outputAmount: 1,
+    processTime: 25, sellPrice: 135, exp: 13, color: '#C46A7A',
+  },
+  fineFabric: {
+    id: 'fineFabric', name: '高级织物', unlockLevel: 32,
+    inputs: { scarf: 2 }, output: 'fineFabric', outputAmount: 1,
+    processTime: 35, sellPrice: 330, exp: 22, color: '#A0526A',
   },
 };
 
@@ -590,6 +820,24 @@ export const STALL_ITEMS = {
   sheepFeed: { defaultPrice: 22, maxPrice: 44, maxStack: 10 },
   wood: { defaultPrice: 8, maxPrice: 16, maxStack: 20 },
   land_deed: { defaultPrice: 20, maxPrice: 40, maxStack: 5 },
+  // v0.78：新道具按 sellPrice 推导即可上架（getStallItemConfig 有兜底），
+  // 这里显式登记高价加工品与工具，避免默认 maxStack=10 对顶级品过小。
+  flour: { defaultPrice: 8, maxPrice: 16, maxStack: 20 },
+  dough: { defaultPrice: 18, maxPrice: 36, maxStack: 15 },
+  cake: { defaultPrice: 95, maxPrice: 190, maxStack: 8 },
+  weddingCake: { defaultPrice: 240, maxPrice: 480, maxStack: 5 },
+  coffeePowder: { defaultPrice: 290, maxPrice: 580, maxStack: 6 },
+  coffeeDrink: { defaultPrice: 700, maxPrice: 1400, maxStack: 5 },
+  latte: { defaultPrice: 1680, maxPrice: 3360, maxStack: 3 },
+  agedWine: { defaultPrice: 840, maxPrice: 1680, maxStack: 4 },
+  strawberryGift: { defaultPrice: 820, maxPrice: 1640, maxStack: 4 },
+  clothing: { defaultPrice: 400, maxPrice: 800, maxStack: 6 },
+  pizza: { defaultPrice: 330, maxPrice: 660, maxStack: 8 },
+  axe: { defaultPrice: 12, maxPrice: 24, maxStack: 10 },
+  pickaxe: { defaultPrice: 12, maxPrice: 24, maxStack: 10 },
+  shovel: { defaultPrice: 18, maxPrice: 36, maxStack: 10 },
+  saw: { defaultPrice: 25, maxPrice: 50, maxStack: 10 },
+  dynamite: { defaultPrice: 40, maxPrice: 80, maxStack: 10 },
 };
 
 export const GOODS = {
@@ -607,6 +855,63 @@ export const GOODS = {
   cowFeed: { name: '牛饲料', icon: '🌿', color: '#7CA65A', type: 'feed', sellPrice: 14 },
   sheepFeed: { name: '羊饲料', icon: '🍃', color: '#A8B86A', type: 'feed', sellPrice: 22 },
   wood: { name: '木板', icon: '🪵', color: '#A87842', type: 'material', sellPrice: 8 },
+  // ===== v0.78 P0-A/B：10 作物 + 11 链加工品 + 清障工具/升级材料 =====
+  // 作物（type=crop → 粮仓）
+  tomato: { name: '番茄', icon: '🍅', color: '#E8452B', type: 'crop', sellPrice: 25 },
+  sugarcane: { name: '甘蔗', icon: '🎋', color: '#C9A24B', type: 'crop', sellPrice: 20 },
+  cotton: { name: '棉花', icon: '☁️', color: '#F2F0E6', type: 'crop', sellPrice: 30 },
+  strawberry: { name: '草莓', icon: '🍓', color: '#E23B52', type: 'crop', sellPrice: 60 },
+  coffee: { name: '咖啡豆', icon: '☕', color: '#6B3F24', type: 'crop', sellPrice: 120 },
+  grape: { name: '葡萄', icon: '🍇', color: '#8E4FA8', type: 'crop', sellPrice: 60 },
+  mulberry: { name: '桑叶', icon: '🌿', color: '#3F7C32', type: 'crop', sellPrice: 35 },
+  // 加工品（type=product → 仓库）
+  flour: { name: '面粉', icon: '🌾', color: '#E8D9A8', type: 'product', sellPrice: 8 },
+  dough: { name: '面团', icon: '🥣', color: '#EBD8B0', type: 'product', sellPrice: 18 },
+  cake: { name: '蛋糕', icon: '🍰', color: '#F2B8C6', type: 'product', sellPrice: 95 },
+  weddingCake: { name: '婚礼蛋糕', icon: '🎂', color: '#F7E6F0', type: 'product', sellPrice: 240 },
+  carrotJuice: { name: '胡萝卜汁', icon: '🥤', color: '#F2903A', type: 'product', sellPrice: 22 },
+  carrotPie: { name: '胡萝卜派', icon: '🥧', color: '#D97A24', type: 'product', sellPrice: 130 },
+  cornFlour: { name: '玉米粉', icon: '🌽', color: '#EBC75B', type: 'product', sellPrice: 38 },
+  cornFlakes: { name: '玉米片', icon: '🥣', color: '#F0D06A', type: 'product', sellPrice: 90 },
+  mixedFeed: { name: '混合饲料', icon: '🌾', color: '#C9A84A', type: 'product', sellPrice: 200 },
+  tomatoSauce: { name: '番茄酱', icon: '🍅', color: '#D8402A', type: 'product', sellPrice: 60 },
+  pastaSauce: { name: '意面酱', icon: '🍝', color: '#C0362A', type: 'product', sellPrice: 140 },
+  pizza: { name: '披萨', icon: '🍕', color: '#E8A83A', type: 'product', sellPrice: 330 },
+  sugar: { name: '糖', icon: '🍬', color: '#F5F0E4', type: 'product', sellPrice: 48 },
+  syrup: { name: '糖浆', icon: '🍯', color: '#C68A38', type: 'product', sellPrice: 115 },
+  candy: { name: '糖果', icon: '🍭', color: '#F28AB0', type: 'product', sellPrice: 270 },
+  cottonThread: { name: '棉线', icon: '🧵', color: '#EDE9DC', type: 'product', sellPrice: 72 },
+  fabric: { name: '布料', icon: '🪡', color: '#DCD8C8', type: 'product', sellPrice: 170 },
+  clothing: { name: '服饰', icon: '👕', color: '#7C9BC4', type: 'product', sellPrice: 400 },
+  strawberryJam: { name: '草莓酱', icon: '🍓', color: '#D8324E', type: 'product', sellPrice: 145 },
+  strawberryCake: { name: '草莓蛋糕', icon: '🍰', color: '#EE8FA8', type: 'product', sellPrice: 350 },
+  strawberryGift: { name: '草莓礼盒', icon: '🎁', color: '#F4C2D0', type: 'product', sellPrice: 820 },
+  coffeePowder: { name: '咖啡粉', icon: '☕', color: '#7A4B2A', type: 'product', sellPrice: 290 },
+  coffeeDrink: { name: '咖啡', icon: '☕', color: '#52301C', type: 'product', sellPrice: 700 },
+  latte: { name: '拿铁', icon: '🥛', color: '#C8A06A', type: 'product', sellPrice: 1680 },
+  grapeJuice: { name: '葡萄汁', icon: '🍇', color: '#9B5AB5', type: 'product', sellPrice: 145 },
+  wine: { name: '葡萄酒', icon: '🍷', color: '#7A2E42', type: 'product', sellPrice: 350 },
+  agedWine: { name: '陈年酒', icon: '🍾', color: '#5A2030', type: 'product', sellPrice: 840 },
+  cream: { name: '奶油', icon: '🥛', color: '#F5F0DC', type: 'product', sellPrice: 36 },
+  cheese: { name: '奶酪', icon: '🧀', color: '#F0D060', type: 'product', sellPrice: 90 },
+  butter: { name: '黄油', icon: '🧈', color: '#F2D878', type: 'product', sellPrice: 220 },
+  yarn: { name: '毛线', icon: '🧶', color: '#E8DCC8', type: 'product', sellPrice: 55 },
+  scarf: { name: '围巾', icon: '🧣', color: '#C46A7A', type: 'product', sellPrice: 135 },
+  fineFabric: { name: '高级织物', icon: '🪢', color: '#A0526A', type: 'product', sellPrice: 330 },
+  // 清障工具（type=tool → 仓库，不可生产，仅高级订单/成就/交易获得）
+  axe: { name: '斧头', icon: '🪓', color: '#A87842', type: 'tool', sellPrice: 12 },
+  pickaxe: { name: '镐子', icon: '⛏️', color: '#888780', type: 'tool', sellPrice: 12 },
+  shovel: { name: '铲子', icon: '🪣', color: '#9B7653', type: 'tool', sellPrice: 18 },
+  saw: { name: '锯子', icon: '🪚', color: '#B4B2A9', type: 'tool', sellPrice: 25 },
+  dynamite: { name: '炸药', icon: '💥', color: '#D85A30', type: 'tool', sellPrice: 40 },
+  // 仓储升级材料（type=material → 仓库）
+  sack: { name: '麻袋', icon: '🧺', color: '#C9B478', type: 'material', sellPrice: 10 },
+  barrel: { name: '木桶', icon: '🛢️', color: '#A87842', type: 'material', sellPrice: 15 },
+  hoop: { name: '铜箍', icon: '⚙️', color: '#BA7517', type: 'material', sellPrice: 20 },
+  nail: { name: '铁钉', icon: '📌', color: '#888780', type: 'material', sellPrice: 9 },
+  sheet: { name: '铁皮', icon: '🪟', color: '#B4B2A9', type: 'material', sellPrice: 14 },
+  canvas: { name: '帆布', icon: '🧵', color: '#C9B478', type: 'material', sellPrice: 18 },
+  leather: { name: '皮绳', icon: '🪢', color: '#8B5A2B', type: 'material', sellPrice: 22 },
 };
 
 /**
@@ -625,15 +930,106 @@ export const ORDERS = [
   { id: 'o5', name: '甜点订单', require: { carrotcake: 2 }, rewardGold: 150, rewardExp: 30, unlockLevel: 4 },
   // v0.44：动物产物进入订单池，喂养消耗饲料后才有金币回流，养殖循环闭合
   { id: 'o6', name: '蛋品批发', require: { egg: 4 }, rewardGold: 80, rewardExp: 16, unlockLevel: 2 },
+  // ===== v0.78 P0-A/B：长线高级订单（覆盖 11 链 + 工具/材料投放）=====
+  // 高级订单是清障工具与升级材料的主要来源（v0.75 §4.3：约每 1.2 单给 1 件）。
+  // reward.goods 由 completeOrder 发放；工具/材料不可生产，只能靠这些订单+交易。
+  { id: 'o7', name: '面粉铺货', require: { flour: 4 }, rewardGold: 95, rewardExp: 18, unlockLevel: 3 },
+  { id: 'o8', name: '胡萝卜汁', require: { carrotJuice: 4 }, rewardGold: 120, rewardExp: 22, unlockLevel: 4, reward: { goods: { axe: 1 } } },
+  { id: 'o9', name: '玉米粉订单', require: { cornFlour: 4 }, rewardGold: 150, rewardExp: 25, unlockLevel: 4, reward: { goods: { pickaxe: 1 } } },
+  { id: 'o10', name: '番茄酱批发', require: { tomatoSauce: 4 }, rewardGold: 210, rewardExp: 30, unlockLevel: 6 },
+  { id: 'o11', name: '糖厂直供', require: { sugar: 5 }, rewardGold: 240, rewardExp: 32, unlockLevel: 10, reward: { goods: { shovel: 1 } } },
+  { id: 'o12', name: '棉线织造', require: { cottonThread: 5 }, rewardGold: 320, rewardExp: 38, unlockLevel: 14 },
+  { id: 'o13', name: '奶油订单', require: { cream: 4 }, rewardGold: 180, rewardExp: 28, unlockLevel: 5, reward: { goods: { wood: 2 } } },
+  { id: 'o14', name: '毛线收购', require: { yarn: 4 }, rewardGold: 260, rewardExp: 34, unlockLevel: 6, reward: { goods: { nail: 3 } } },
+  { id: 'o15', name: '面团备货', require: { dough: 4 }, rewardGold: 160, rewardExp: 26, unlockLevel: 5 },
+  { id: 'o16', name: '蛋糕订单', require: { cake: 3 }, rewardGold: 380, rewardExp: 45, unlockLevel: 8, reward: { goods: { axe: 2, sack: 1 } } },
+  { id: 'o17', name: '玉米片批发', require: { cornFlakes: 4 }, rewardGold: 420, rewardExp: 48, unlockLevel: 8 },
+  { id: 'o18', name: '意面酱订单', require: { pastaSauce: 4 }, rewardGold: 520, rewardExp: 55, unlockLevel: 12, reward: { goods: { saw: 1 } } },
+  { id: 'o19', name: '糖浆供应', require: { syrup: 4 }, rewardGold: 560, rewardExp: 58, unlockLevel: 16 },
+  { id: 'o20', name: '布料织造', require: { fabric: 4 }, rewardGold: 680, rewardExp: 65, unlockLevel: 20, reward: { goods: { barrel: 2 } } },
+  { id: 'o21', name: '奶酪订单', require: { cheese: 4 }, rewardGold: 420, rewardExp: 48, unlockLevel: 12 },
+  { id: 'o22', name: '围巾收购', require: { scarf: 4 }, rewardGold: 620, rewardExp: 60, unlockLevel: 16, reward: { goods: { hoop: 1, sheet: 2 } } },
+  { id: 'o23', name: '婚礼蛋糕', require: { weddingCake: 2 }, rewardGold: 1400, rewardExp: 110, unlockLevel: 20, reward: { goods: { dynamite: 1 } } },
+  { id: 'o24', name: '胡萝卜派', require: { carrotPie: 3 }, rewardGold: 900, rewardExp: 80, unlockLevel: 24, reward: { goods: { canvas: 2 } } },
+  { id: 'o25', name: '混合饲料大宗', require: { mixedFeed: 3 }, rewardGold: 1100, rewardExp: 90, unlockLevel: 18 },
+  { id: 'o26', name: '披萨订单', require: { pizza: 2 }, rewardGold: 1800, rewardExp: 130, unlockLevel: 30, reward: { goods: { dynamite: 2 } } },
+  { id: 'o27', name: '糖果批发', require: { candy: 3 }, rewardGold: 1500, rewardExp: 115, unlockLevel: 28 },
+  { id: 'o28', name: '服饰订单', require: { clothing: 2 }, rewardGold: 2200, rewardExp: 150, unlockLevel: 34, reward: { goods: { leather: 2 } } },
+  { id: 'o29', name: '草莓礼盒', require: { strawberryGift: 2 }, rewardGold: 3600, rewardExp: 200, unlockLevel: 38 },
+  { id: 'o30', name: '拿铁订单', require: { latte: 2 }, rewardGold: 6800, rewardExp: 300, unlockLevel: 44 },
+  { id: 'o31', name: '陈年酒大宗', require: { agedWine: 2 }, rewardGold: 3200, rewardExp: 180, unlockLevel: 42, reward: { goods: { land_deed: 1 } } },
+  { id: 'o32', name: '黄油批发', require: { butter: 3 }, rewardGold: 1300, rewardExp: 100, unlockLevel: 26 },
+  { id: 'o33', name: '高级织物', require: { fineFabric: 2 }, rewardGold: 2000, rewardExp: 140, unlockLevel: 32 },
+  { id: 'o34', name: '咖啡粉订单', require: { coffeePowder: 4 }, rewardGold: 2800, rewardExp: 170, unlockLevel: 30 },
+  { id: 'o35', name: '葡萄汁批发', require: { grapeJuice: 5 }, rewardGold: 900, rewardExp: 80, unlockLevel: 36 },
 ];
 
-/** 等级配置（累计经验门槛） */
+/**
+ * 等级配置（累计经验门槛）
+ * v0.78 P0-A：5→60 级，按 v0.72 q=0.991 曲线（docs/calc_refactor_v72c.mjs 验证），
+ * 前 5 级门槛原值保留（守卫不破），满级累计 71701 exp / D180。
+ */
 export const LEVELS = [
   { level: 1, expNeeded: 0, title: '新农夫' },
   { level: 2, expNeeded: 30, title: '见习农场主' },
   { level: 3, expNeeded: 90, title: '熟练农场主' },
   { level: 4, expNeeded: 200, title: '农场达人' },
   { level: 5, expNeeded: 400, title: '田园大师' },
+  { level: 6, expNeeded: 640, title: '耕耘者' },
+  { level: 7, expNeeded: 919, title: '耕耘者' },
+  { level: 8, expNeeded: 1238, title: '耕耘者' },
+  { level: 9, expNeeded: 1596, title: '耕耘者' },
+  { level: 10, expNeeded: 1994, title: '耕耘者' },
+  { level: 11, expNeeded: 2431, title: '耕耘者' },
+  { level: 12, expNeeded: 2907, title: '丰收能手' },
+  { level: 13, expNeeded: 3423, title: '丰收能手' },
+  { level: 14, expNeeded: 3978, title: '丰收能手' },
+  { level: 15, expNeeded: 4572, title: '丰收能手' },
+  { level: 16, expNeeded: 5205, title: '丰收能手' },
+  { level: 17, expNeeded: 5878, title: '丰收能手' },
+  { level: 18, expNeeded: 6590, title: '田园匠人' },
+  { level: 19, expNeeded: 7341, title: '田园匠人' },
+  { level: 20, expNeeded: 8131, title: '田园匠人' },
+  { level: 21, expNeeded: 8960, title: '田园匠人' },
+  { level: 22, expNeeded: 9828, title: '田园匠人' },
+  { level: 23, expNeeded: 10735, title: '田园匠人' },
+  { level: 24, expNeeded: 11682, title: '种植行家' },
+  { level: 25, expNeeded: 12668, title: '种植行家' },
+  { level: 26, expNeeded: 13693, title: '种植行家' },
+  { level: 27, expNeeded: 14757, title: '种植行家' },
+  { level: 28, expNeeded: 15860, title: '种植行家' },
+  { level: 29, expNeeded: 17002, title: '种植行家' },
+  { level: 30, expNeeded: 18183, title: '农场管家' },
+  { level: 31, expNeeded: 19403, title: '农场管家' },
+  { level: 32, expNeeded: 20662, title: '农场管家' },
+  { level: 33, expNeeded: 21960, title: '农场管家' },
+  { level: 34, expNeeded: 23297, title: '农场管家' },
+  { level: 35, expNeeded: 24673, title: '农场管家' },
+  { level: 36, expNeeded: 26088, title: '庄园主' },
+  { level: 37, expNeeded: 27542, title: '庄园主' },
+  { level: 38, expNeeded: 29035, title: '庄园主' },
+  { level: 39, expNeeded: 30566, title: '庄园主' },
+  { level: 40, expNeeded: 32136, title: '庄园主' },
+  { level: 41, expNeeded: 33745, title: '庄园主' },
+  { level: 42, expNeeded: 35393, title: '农业专家' },
+  { level: 43, expNeeded: 37080, title: '农业专家' },
+  { level: 44, expNeeded: 38806, title: '农业专家' },
+  { level: 45, expNeeded: 40571, title: '农业专家' },
+  { level: 46, expNeeded: 42375, title: '农业专家' },
+  { level: 47, expNeeded: 44217, title: '农业专家' },
+  { level: 48, expNeeded: 46098, title: '田园领主' },
+  { level: 49, expNeeded: 48018, title: '田园领主' },
+  { level: 50, expNeeded: 49977, title: '田园领主' },
+  { level: 51, expNeeded: 51975, title: '田园领主' },
+  { level: 52, expNeeded: 54012, title: '田园领主' },
+  { level: 53, expNeeded: 56087, title: '田园领主' },
+  { level: 54, expNeeded: 58201, title: '农场大亨' },
+  { level: 55, expNeeded: 60354, title: '农场大亨' },
+  { level: 56, expNeeded: 62546, title: '农场大亨' },
+  { level: 57, expNeeded: 64777, title: '农场大亨' },
+  { level: 58, expNeeded: 67046, title: '农场大亨' },
+  { level: 59, expNeeded: 69354, title: '农场大亨' },
+  { level: 60, expNeeded: 71701, title: '传奇农匠' },
 ];
 
 /**

@@ -8,6 +8,7 @@
 
 import { GOODS, ITEM_TYPES, GAME } from '../data/configs.js';
 import { calcLevel } from '../data/ConfigLoader.js';
+import { getStorageUpgrades } from '../data/expansion.js';
 
 class Player {
   constructor() {
@@ -22,6 +23,8 @@ class Player {
     });
     this.granary = {};          // 粮仓 { 农作物ID: 数量 }（收获即入仓，播种直接扣这里）
     this.inventory = {};        // 仓库 { 道具ID: 数量 }（副产品/工具/饲料/材料/加工品）
+    // v0.78 P0-C：仓储升级等级（1..5）。GameState 升级时同步，容量从这里派生。
+    this.storageLevels = { granary: 1, warehouse: 1 };
     this.activeOrders = [];     // 当前订单列表
     this.lastSaveAt = 0;        // 上次存档时间戳（秒），用于离线收益计算
   }
@@ -37,9 +40,14 @@ class Player {
     return store === 'granary' ? this.granary : this.inventory;
   }
 
-  /** 指定存储的容量上限 */
+  /** 指定存储的容量上限（v0.78：基础值 + 升级等级加成） */
   getCapacity(store) {
-    return store === 'granary' ? GAME.economy.granaryCapacity : GAME.economy.warehouseCapacity;
+    const base = store === 'granary' ? GAME.economy.granaryCapacity : GAME.economy.warehouseCapacity;
+    const lv = Math.max(1, Number(this.storageLevels?.[store]) || 1);
+    const cfg = getStorageUpgrades()[store];
+    // levels[0]=null 是 Lv1 初始；levels[lv-1] 是该级容量
+    const tier = cfg?.levels?.[lv - 1];
+    return tier ? tier.capacity : base;
   }
 
   /** 指定存储已占用的件数（不按品类，按总数量） */
@@ -123,6 +131,7 @@ class Player {
       levelTitle: this.levelTitle,
       granary: this.granary,
       inventory: this.inventory,
+      storageLevels: { ...this.storageLevels }, // v0.78 P0-C：仓储升级随档持久化
       activeOrders: this.activeOrders,
       lastSaveAt: this.lastSaveAt,
     };
@@ -141,6 +150,11 @@ class Player {
     p.totalExp = Number.isFinite(exp) && exp > 0 ? exp : 0;
     p.granary = { ...(data.granary || {}) };
     p.inventory = {};
+    // v0.78：仓储升级等级（旧档缺字段按 1 级）
+    p.storageLevels = {
+      granary: Math.min(5, Math.max(1, Number(data.storageLevels?.granary) || 1)),
+      warehouse: Math.min(5, Math.max(1, Number(data.storageLevels?.warehouse) || 1)),
+    };
     // 旧存档兼容：早期单一 inventory 与更早的种子袋按类型分流到粮仓/仓库
     const legacy = { ...(data.inventory || {}), ...(data.seeds || {}) };
     for (const [goodId, qty] of Object.entries(legacy)) {

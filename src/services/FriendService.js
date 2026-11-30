@@ -23,11 +23,27 @@ import {
 let _cloudTried = false;
 let _cloudReady = false;
 
-/** 是否具备可用的云端好友条件（配置开关 + 环境 ID + wx.cloud API 三者齐全） */
-export function isCloudEnabled() {
+/** v0.78 P1：云端接入诊断——方便真机联调时一眼看出到底缺哪一环 */
+export function getCloudStatus() {
   const cfg = getSocialConfig();
-  return !!(cfg.cloud?.enabled && cfg.cloud?.env && typeof wx !== 'undefined' && wx.cloud);
+  const enabled = !!cfg.cloud?.enabled;
+  const env = cfg.cloud?.env || '';
+  const functionName = cfg.cloud?.functionName || 'hfSocial';
+  const apiAvailable = typeof wx !== 'undefined' && !!wx.cloud;
+  let reason = '';
+  if (!enabled) reason = 'cloud.enabled=false（本地模式）';
+  else if (!env) reason = '缺少云开发环境 ID';
+  else if (!apiAvailable) reason = '当前环境不支持 wx.cloud（浏览器预览）';
+  return {
+    enabled, env, functionName, apiAvailable,
+    ready: enabled && !!env && apiAvailable,
+    initialized: _cloudReady,
+    reason,
+  };
 }
+
+/** 是否具备可用的云端好友条件（配置开关 + 环境 ID + wx.cloud API 三者齐全） */
+export function isCloudEnabled() { return getCloudStatus().ready; }
 
 /** 云函数调用：任何异常都降级为 null，绝不把后端故障抛进游戏主循环 */
 async function call(action, data = {}) {
@@ -247,7 +263,7 @@ export async function sendInvite() {
 }
 
 export default {
-  isCloudEnabled, getMoruoFriend, getMoruoFarm, listCloudFriends,
+  isCloudEnabled, getCloudStatus, getMoruoFriend, getMoruoFarm, listCloudFriends,
   fetchFarm, recordVisit, submitPurchase, sendInvite,
   getNewspaper, filterNewspaperListings,
 };
