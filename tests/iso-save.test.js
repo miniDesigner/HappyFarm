@@ -102,7 +102,8 @@ test('存档：动物舍数据随存档保存与恢复', () => {
   g.player.gold = 500;
   g.player.totalExp = 100;
   assert.equal(g.buildHabitat(0, 'chicken').ok, true);
-  g.feedHabitat(0);
+  g.player.addGood('chickenFeed', 2); // v0.61：喂养消耗对应动物饲料
+  assert.equal(g.feedHabitat(0).ok, true);
   g.save();
 
   const restored = new GameState();

@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>欢乐农场 · 交互流程与界面栅栏图 v0.69</title>
+<style>
+  :root{
+    --ink:#2b2a26; --sub:#6b675d; --line:#e2ddd0; --paper:#fbf8f0; --card:#fffdf8;
+    --green:#2e6b45; --green-l:#e7f2e9; --gold:#c9973f; --gold-l:#fbf1d8;
+    --blue:#2c5f86; --blue-l:#e6f0f8; --red:#b4553f; --red-l:#f8eae5;
+    --purple:#6b4c86; --purple-l:#efe8f6;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:13px;line-height:1.55;}
+  .wrap{max-width:1180px;margin:0 auto;padding:34px 26px 70px;}
+  header h1{font-size:23px;margin:0 0 4px;letter-spacing:.5px;}
+  header .meta{color:var(--sub);font-size:12px;margin-bottom:20px;}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 26px;padding:12px 16px;
+    background:var(--card);border:1px solid var(--line);border-radius:10px;}
+  .legend span{display:flex;align-items:center;gap:6px;font-size:12px;}
+  .dot{width:11px;height:11px;border-radius:3px;display:inline-block;}
+  h2{font-size:16px;margin:34px 0 14px;padding-left:10px;border-left:4px solid var(--gold);}
+  .note{font-size:12px;color:var(--sub);margin:-6px 0 14px;}
+
+  /* Demo 流程条 */
+  .flow{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;}
+  .step{position:relative;background:var(--card);border:1px solid var(--line);border-radius:9px;
+    padding:10px 9px;min-height:96px;}
+  .step .n{position:absolute;top:-8px;left:9px;background:var(--green);color:#fff;
+    font-size:10px;font-weight:700;padding:1px 7px;border-radius:8px;}
+  .step b{display:block;font-size:12px;margin:6px 0 3px;}
+  .step small{display:block;color:var(--sub);font-size:10px;line-height:1.4;}
+  .step .rw{margin-top:6px;font-size:9px;color:var(--gold);}
+  .step.phase2{border-color:#f0c878;background:#fffcf3;}
+  .step.phase3{border-color:#c9b3dd;background:#fdfaff;}
+  .phase-tag{grid-column:1/-1;font-size:11px;font-weight:700;color:var(--sub);
+    margin:8px 0 0;padding:4px 0;border-top:1px dashed var(--line);}
+
+  /* 界面栅栏：每个界面一个手机框 */
+  .screens{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;}
+  .screen{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;}
+  .screen h3{font-size:13px;margin:0 0 2px;display:flex;align-items:center;gap:6px;}
+  .screen .id{font-family:monospace;font-size:9px;color:var(--sub);background:#f2eee4;
+    padding:1px 5px;border-radius:4px;}
+  .screen .desc{font-size:10px;color:var(--sub);min-height:28px;margin:4px 0 8px;}
+  .phone{position:relative;width:100%;aspect-ratio:5/9;border:2px solid #3a3a34;border-radius:14px;
+    background:#f6f1e2;overflow:hidden;font-size:8px;}
+  .row{position:absolute;left:5%;right:5%;border-radius:4px;display:flex;align-items:center;
+    justify-content:center;text-align:center;color:#4a3b2a;font-size:8px;line-height:1.2;}
+  .topbar{top:3%;height:9%;background:rgba(255,255,255,.9);border:1px solid var(--line);}
+  .hud{top:14%;height:9%;background:var(--green);color:#fff;border-radius:4px;}
+  .scene{top:25%;height:47%;background:repeating-linear-gradient(45deg,#eef4e2,#eef4e2 8px,#e7efda 8px,#e7efda 16px);
+    border:1px dashed #c5d3b4;flex-direction:column;gap:3px;}
+  .sysbtn{bottom:3%;height:11%;background:transparent;display:flex;gap:5px;align-items:flex-end;justify-content:flex-start;}
+  .sysbtn i{flex:0 0 26%;height:100%;background:#fff;border:2px solid var(--blue);border-radius:8px;
+    display:flex;align-items:center;justify-content:center;font-style:normal;font-size:7px;color:var(--blue);}
+  .modal{position:absolute;left:6%;right:6%;top:20%;bottom:20%;background:var(--card);
+    border:2px solid var(--gold);border-radius:8px;display:flex;flex-direction:column;
+    padding:5px;gap:4px;box-shadow:0 4px 10px rgba(0,0,0,.14);}
+  .modal .bar{background:var(--gold-l);border-radius:3px;height:14%;display:flex;align-items:center;justify-content:center;font-size:8px;}
+  .modal .body{flex:1;background:#fff;border:1px dashed var(--line);border-radius:3px;
+    display:flex;align-items:center;justify-content:center;text-align:center;padding:3px;font-size:8px;}
+  .modal .foot{height:12%;background:var(--green-l);border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:8px;}
+  .quad{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:3px;width:100%;height:100%;}
+  .quad div{background:#fbf1d8;border:1px solid var(--gold);border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:7px;}
+  .list3{display:flex;flex-direction:column;gap:3px;width:100%;height:100%;}
+  .list3 div{flex:1;background:#f4f8fc;border:1px solid #cfe0ef;border-radius:3px;display:flex;align-items:center;padding-left:5px;font-size:7px;}
+  .grid8{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);gap:3px;width:100%;height:100%;}
+  .grid8 div{background:#fbf1d8;border:1.5px solid var(--gold);border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:6.5px;}
+
+  /* 导航矩阵 */
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:11px;}
+  th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top;}
+  th{background:#f3eee2;font-size:10px;color:var(--sub);}
+  tr:last-child td{border-bottom:none;}
+  code{font-size:10px;background:#f2eee4;padding:1px 5px;border-radius:4px;}
+  .pill{display:inline-block;padding:1px 7px;border-radius:8px;font-size:9px;font-weight:700;}
+  .p-scene{background:var(--green-l);color:var(--green);}
+  .p-modal{background:var(--gold-l);color:var(--gold);}
+  .p-action{background:var(--blue-l);color:var(--blue);}
+  footer{margin-top:36px;font-size:11px;color:var(--sub);text-align:center;border-top:1px solid var(--line);padding-top:16px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>欢乐农场 · 交互流程与界面栅栏图</h1>
+  <div class="meta">版本 v0.69 · Demo 14 步 + 常规经营双轨 · 400×720 竖屏 · 单 Canvas 2D / 热区驱动</div>
+</header>
+
+<div class="legend">
+  <span><i class="dot" style="background:var(--green)"></i>主场景 / 常驻 HUD</span>
+  <span><i class="dot" style="background:var(--gold)"></i>居中弹窗（Modal）</span>
+  <span><i class="dot" style="background:var(--blue)"></i>底部操作栏 / 系统按钮</span>
+  <span><i class="dot" style="background:var(--purple)"></i>好友场景</span>
+  <span><i class="dot" style="background:var(--red)"></i>Demo 关键节点</span>
+</div>
+
+<h2>一、Demo 14 步交互流程</h2>
+<p class="note">顶部目标条按步骤动态生成；已完成步骤打勾。STEP11 交付鸡蛋订单即解锁常规订单，STEP12–14 为社交拓展。</p>
+<div class="flow">
+  <div class="step"><span class="n">1</span><b>收割麦子</b><small>场景拖拽成熟麦田 ×4</small><div class="rw">+麦子 · 计数 harvestedWheat</div></div>
+  <div class="step"><span class="n">2</span><b>种植麦子</b><small>点空地 → 播种面板 → 麦子</small><div class="rw">+60金 +30经验 +玉米×4 → 升 2 级</div></div>
+  <div class="step"><span class="n">3</span><b>购买鸡舍</b><small>商店「养殖」→ 拿起 → 场景放置</small><div class="rw">−40金 · +1 钻</div></div>
+  <div class="step"><span class="n">4</span><b>购买小鸡×2</b><small>商店「养殖」→ 拖入鸡舍入住</small><div class="rw">−40金 · 计数 animalHoused</div></div>
+  <div class="step"><span class="n">5</span><b>购买饲料厂</b><small>商店「生产」→ 场景放置</small><div class="rw">−180金 · +1 钻</div></div>
+  <div class="step"><span class="n">6</span><b>购买田地</b><small>商店「种植」→ 场景放置</small><div class="rw">−120金 · 田 +1</div></div>
+  <div class="phase-tag">阶段 A · 农场基础闭环（步骤 1–10）</div>
+
+  <div class="step"><span class="n">7</span><b>种植玉米</b><small>空地 → 播种面板 → 玉米</small><div class="rw">用 STEP2 奖励玉米</div></div>
+  <div class="step"><span class="n">8</span><b>制作鸡饲料</b><small>饲料厂 → 配方面板 → 玉米×2</small><div class="rw">队列串行续产</div></div>
+  <div class="step"><span class="n">9</span><b>喂养鸡</b><small>养殖舍 → 底部操作栏 → 喂食</small><div class="rw">消耗鸡饲料</div></div>
+  <div class="step"><span class="n">10</span><b>收获鸡蛋</b><small>养殖舍 → 底部操作栏 → 收取</small><div class="rw">鸡蛋入库（粮仓）</div></div>
+  <div class="step phase2"><span class="n">11</span><b>完成订单 🔓</b><small>订单板 O0「农场蛋品」鸡蛋×2</small><div class="rw">+80金 +30经验 +2钻 · 解锁订单</div></div>
+  <div class="phase-tag">阶段 B · 订单交付与解锁（步骤 11）</div>
+
+  <div class="step phase3"><span class="n">12</span><b>摩若来信</b><small>顶部目标条提示 → 自动弹来信</small><div class="rw">点「知道了，这就去」</div></div>
+  <div class="step phase3"><span class="n">13</span><b>参观摩若农场</b><small>好友入口 → 摩若 → 参观</small><div class="rw">整屏切好友场景</div></div>
+  <div class="step phase3"><span class="n">14</span><b>购买农作物</b><small>摩若摊位 → 买小麦 + 玉米</small><div class="rw">+50金 +25经验 +2钻 · Demo 通关</div></div>
+  <div class="phase-tag">阶段 C · 社交拓展（步骤 12–14，订单已正常化）</div>
+</div>
+
+<h2>二、界面栅栏图（20 个界面 / 状态）</h2>
+<p class="note">每个手机框为 400×720 等比缩略。顶部资源栏与 Demo 目标条为常驻层；弹窗覆盖场景；底部操作栏由建筑点击触发。</p>
+<div class="screens">
+
+  <div class="screen"><h3>主场景 <span class="id">world</span></h3>
+    <div class="desc">常驻层：资源栏 + 目标条 + 三系统按钮；场景含地块/建筑/摊位。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 金 · 💎 钻</div>
+      <div class="row hud">STEP n 目标条</div>
+      <div class="row scene">等距农场<br>地块 / 建筑 / 摊位</div>
+      <div class="row sysbtn"><i>🛒商店</i><i>👥好友</i><i>🗞️邮报</i></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>欢迎弹窗 <span class="id">welcome</span></h3>
+    <div class="desc">首次进入的引导层，点按钮关闭后开始 STEP1。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">STEP 1</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">欢迎来到欢乐农场</div><div class="body">玩法简介 / 三步上手</div><div class="foot">开始游戏 →</div></div>
+      <div class="row sysbtn"><i>🛒</i><i>👥</i><i>🗞️</i></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>摩若来信 <span class="id">moruoMessage</span></h3>
+    <div class="desc">STEP12 自动弹出；模仿摩若私信，引导去摊位买作物。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">STEP 12</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">👩‍🌾 摩若 · 私信</div><div class="body">欢迎参观我的农场，摊位上留了你急需的小麦和玉米～</div><div class="foot">知道了，这就去</div></div>
+      <div class="row sysbtn"><i>🛒</i><i>👥</i><i>🗞️</i></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>玩家信息 <span class="id">player</span></h3>
+    <div class="desc">点住房打开，展示等级/经验/金币/钻石与农场统计。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">住房</div>
+      <div class="modal"><div class="bar">农场主档案</div><div class="body">Lv / 经验进度<br>金币 / 钻石 / 农场统计</div><div class="foot">关闭</div></div>
+      <div class="row sysbtn"><i>🛒</i><i>👥</i><i>🗞️</i></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>好友列表 <span class="id">friends</span></h3>
+    <div class="desc">好友入口打开；参观/邀请。STEP13 点摩若参观。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">STEP 13</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">好友列表 · 邀请好友</div><div class="body"><div class="list3"><div>🌾 摩若 · 参观 →</div><div>👤 好友 B · 参观 →</div><div>👤 好友 C · 参观 →</div></div></div><div class="foot">关闭</div></div>
+      <div class="row sysbtn"><i>🛒</i><i>👥</i><i>🗞️</i></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>农场邮报 <span class="id">newspaper</span></h3>
+    <div class="desc">邮报入口打开；翻页、点条目前往对应玩家农场参观。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">◀ 农场邮报 ▶</div><div class="body"><div class="list3"><div>📰 动态 1 · 去参观</div><div>📰 动态 2 · 去参观</div><div>📰 动态 3 · 去参观</div></div></div><div class="foot">翻页 / 关闭</div></div>
+      <div class="row sysbtn"><i>🛒</i><i>👥</i><i>🗞️</i></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>好友农场场景 <span class="id">friendWorld</span></h3>
+    <div class="desc">参观 = 整屏切场景；顶部访客 HUD，点摊位开参观摊位。</div>
+    <div class="phone">
+      <div class="row topbar">🔙 返回 · 摩若的农场</div>
+      <div class="row hud" style="background:var(--purple)">访客态 HUD</div>
+      <div class="row scene" style="background:repeating-linear-gradient(45deg,#f3ecf8,#f3ecf8 8px,#ece2f5 8px,#ece2f5 16px)">好友农场<br>摊位 / 装饰</div>
+      <div class="row" style="bottom:3%;height:11%;background:var(--purple-l);border-radius:4px">拖动查看 · 点摊位购买</div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>参观摊位 <span class="id">friendStall</span></h3>
+    <div class="desc">复用玩家 8 槽网格；金色统一框、只登记购买热区。</div>
+    <div class="phone">
+      <div class="row topbar">摩若的摊位</div><div class="row hud" style="background:var(--purple)">访客态</div>
+      <div class="row scene">好友场景</div>
+      <div class="modal"><div class="bar">摊位 · 商品列表</div><div class="body"><div class="grid8"><div>小麦5</div><div>蛋10</div><div>面包24</div><div>玉米15</div><div>空</div><div>🔒</div><div>🔒</div><div>🔒</div></div></div><div class="foot">点商品购买 · 关闭</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>我的摊位 <span class="id">stall</span></h3>
+    <div class="desc">8 槽经营：上架/改价/取下；与参观摊位同布局不同热区。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">我的摊位 · 8 槽</div><div class="body"><div class="grid8"><div>已上架</div><div>已上架</div><div>上架+</div><div>🔒</div><div>🔒</div><div>🔒</div><div>🔒</div><div>🔒</div></div></div><div class="foot">上架 / 改价 / 取下</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>上架配置 <span class="id">stallSetup</span></h3>
+    <div class="desc">选库存道具、设定数量与单价（1 金步进），确认上架。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">上架配置</div><div class="body">选道具 · 数量 ± · 单价 ±<br>总价预览</div><div class="foot">确认上架</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>订单板 <span class="id">orders</span></h3>
+    <div class="desc">最多 3 张卡；交付/放弃。STEP11 前锁 O0，交付后常规轮转。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">STEP 11</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">订单板</div><div class="body"><div class="list3"><div>🥚 O0 农场蛋品 · 交付</div><div>订单 2 · 交付/放弃</div><div>订单 3 · 交付/放弃</div></div></div><div class="foot">🔒 交付前锁定 / 交付后常规</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>粮仓 <span class="id">granary</span></h3>
+    <div class="desc">粮仓道具（作物类）；数量与冻结占用展示。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">🌾 粮仓</div><div class="body"><div class="list3"><div>小麦 ×N · 可用 M</div><div>玉米 ×N</div><div>鸡蛋 ×N</div></div></div><div class="foot">关闭</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>仓库 <span class="id">inventory</span></h3>
+    <div class="desc">非作物道具（饲料/加工品等）；建造成功自动跳这里。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">📦 仓库</div><div class="body"><div class="quad"><div>鸡饲料</div><div>面包</div><div>道具3</div><div>道具4</div></div></div><div class="foot">关闭</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>播种面板 <span class="id">plant</span></h3>
+    <div class="desc">点空地触发；直接用作物播种（无种子道具）。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">选中空地</div>
+      <div class="modal"><div class="bar">播种 · 选作物</div><div class="body"><div class="quad"><div>🌾 小麦</div><div>🌽 玉米</div><div>空</div><div>空</div></div></div><div class="foot">点卡片播种 · 关闭</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>农田处理 <span class="id">crop</span></h3>
+    <div class="desc">点已种地触发；收割/铲除/照料按状态灰显。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">选中田地</div>
+      <div class="modal"><div class="bar">农田处理</div><div class="body">作物状态 / 成熟进度<br>生长剩余时间</div><div class="foot">收割 · 铲除 · 照料</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>建造面板 <span class="id">build</span></h3>
+    <div class="desc">Demo 建造入口：种植块/扩建清障/加工坊（灰显不注册热区）。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">建造</div><div class="body"><div class="list3"><div>种植块</div><div>清障扩建</div><div>加工坊（灰）</div></div></div><div class="foot">关闭</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>商店 <span class="id">shop</span></h3>
+    <div class="desc">分类页签；点卡片拿起建筑进入放置模式，落点扣费。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">场景</div>
+      <div class="modal"><div class="bar">🛒 商店</div><div class="body">页签：养殖 / 生产 / 种植<br><div class="grid8"><div>鸡舍</div><div>小鸡</div><div>饲料厂</div><div>田地</div><div>装饰</div><div>清障</div><div>…</div><div>…</div></div></div><div class="foot">点卡片 → 拿起放置</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>配方面板 <span class="id">recipe</span></h3>
+    <div class="desc">底部操作栏 + 生产队列；玉米→鸡饲料等，串行连续结算。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">目标条</div>
+      <div class="row scene">工坊</div>
+      <div class="modal"><div class="bar">配方 · 加工坊</div><div class="body"><div class="list3"><div>鸡饲料 · 玉米×2</div><div>面包 · 小麦×N</div><div>队列：制作中→排队</div></div></div><div class="foot">制作 / 领取 / 关闭</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>饲料厂 <span class="id">feedmill</span></h3>
+    <div class="desc">同生产队列结构；STEP8 在此把玉米制成鸡饲料。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">STEP 8</div>
+      <div class="row scene">饲料厂</div>
+      <div class="modal"><div class="bar">饲料厂 · 队列</div><div class="body"><div class="list3"><div>槽1 制作中</div><div>槽2 排队</div><div>槽3 已完成后续产</div></div></div><div class="foot">制作 / 领取</div></div>
+    </div>
+  </div>
+
+  <div class="screen"><h3>养殖舍 <span class="id">ranch</span></h3>
+    <div class="desc">底部操作栏：逐只喂食/收取；STEP9/10 在此完成。</div>
+    <div class="phone">
+      <div class="row topbar">🌾 Lv · 🪙 · 💎</div><div class="row hud">STEP 9/10</div>
+      <div class="row scene">鸡舍</div>
+      <div class="modal"><div class="bar">养殖舍 · 鸡舍</div><div class="body"><div class="quad"><div>🐔 待喂</div><div>🐔 待喂</div><div>🥚 可收</div><div>空位</div></div></div><div class="foot">喂食 · 收取 · 关闭</div></div>
+    </div>
+  </div>
+
+</div>
+
+<h2>三、入口 / 出口导航矩阵</h2>
+<table>
+  <thead><tr><th style="width:130px">入口</th><th style="width:150px">进入界面</th><th>主要操作 → 去向</th><th style="width:110px">界面类型</th></tr></thead>
+  <tbody>
+    <tr><td>首次启动</td><td><code>welcome</code></td><td>点「开始游戏」→ 关闭，进入 STEP1 主场景</td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>空地点击</td><td><code>plant</code></td><td>选作物播种 → 成功关闭，计数推进；关闭则不种</td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>已种地点击</td><td><code>crop</code></td><td>收割/铲除/照料 → 关闭；收割后 0.8s 守卫防误触</td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>成熟地拖拽</td><td>—（无弹窗）</td><td>批量收割直接入仓，计数 harvestedWheat</td><td><span class="pill p-scene">场景手势</span></td></tr>
+    <tr><td>左下「🛒商店」</td><td><code>shop</code></td><td>切页签 → 点卡片拿起 → 场景点击放置扣费 → <code>inventory</code></td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>左下「👥好友」</td><td><code>friends</code></td><td>点好友「参观」→ 好友农场场景；邀请好友异步反馈</td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>左下「🗞️邮报」</td><td><code>newspaper</code></td><td>翻页 → 点条目 → 前往该玩家农场并对准摊位</td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>场景建筑点击</td><td><code>recipe/feedmill/ranch/granary/inventory/orders/stall</code></td><td>开底部操作栏或居中弹窗；同类建筑重复点击则关闭</td><td><span class="pill p-action">底部操作栏</span></td></tr>
+    <tr><td>住房点击</td><td><code>player</code></td><td>查看档案 → 关闭；不参与长按重摆</td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>摩若来信（STEP12）</td><td><code>moruoMessage</code></td><td>自动弹出 → 点「知道了，这就去」→ 好友列表</td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>好友摊位点击</td><td><code>friendStall</code></td><td>买小麦/玉米 → 推进 STEP14；只登记购买热区</td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>自己摊位点击</td><td><code>stall → stallSetup</code></td><td>上架/改价/取下；确认后回到 <code>stall</code></td><td><span class="pill p-modal">居中弹窗</span></td></tr>
+    <tr><td>建筑长按</td><td>—（重摆态）</td><td>拖动建筑重摆 → 落点吸附 → 取消/确认</td><td><span class="pill p-scene">场景手势</span></td></tr>
+    <tr><td>双指缩放</td><td>—（相机）</td><td>缩放场景，倍率角标 1.4s 淡出；不改变热区逻辑</td><td><span class="pill p-scene">场景手势</span></td></tr>
+  </tbody>
+</table>
+
+<footer>欢乐农场 v0.69 · 交互流程与界面栅栏图 · 生成于 2026-11-26 · 单 Canvas 2D 渲染 / 热区驱动 / 无第三方依赖</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>欢乐农场 · 全场景美术表现图</title>
+<style>
+  html,body{margin:0;padding:0;background:#243026;}
+  canvas{display:block;}
+</style>
+</head>
+<body>
+<canvas id="c" width="2040" height="1380"></canvas>
+<script>
+const ctx = document.getElementById('c').getContext('2d');
+const SC = 0.5; // 场景元素统一尺寸系数：在 ×1/4 基础上再放大 1 倍 → ×1/2，位置坐标与视口保持不变
+
+/* ============ 基础 helper ============ */
+function rr(x,y,w,h,r,fill,stroke,lw=1){
+  ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();} if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+}
+function circle(x,y,r,fill,stroke,lw=1){
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);
+  if(fill){ctx.fillStyle=fill;ctx.fill();} if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+}
+function ellipse(x,y,rx,ry,fill,stroke,lw=1,rot=0){
+  ctx.beginPath();ctx.ellipse(x,y,rx,ry,rot,0,Math.PI*2);
+  if(fill){ctx.fillStyle=fill;ctx.fill();} if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+}
+function poly(pts,fill,stroke,lw=1){
+  ctx.beginPath();ctx.moveTo(pts[0][0],pts[0][1]);
+  for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i][0],pts[i][1]);
+  ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();} if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+}
+function diamond(cx,cy,hw,hh,fill,stroke,lw=1){
+  poly([[cx,cy-hh],[cx+hw,cy],[cx,cy+hh],[cx-hw,cy]],fill,stroke,lw);
+}
+function line(x1,y1,x2,y2,color,lw=1){
+  ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=color;ctx.lineWidth=lw;ctx.stroke();
+}
+function txt(str,x,y,opt={}){
+  const {size=14,color='#3A2E20',align='left',weight='normal'}=opt;
+  ctx.font=`${weight} ${size}px "Microsoft YaHei","PingFang SC",sans-serif`;
+  ctx.textAlign=align;ctx.fillStyle=color;ctx.fillText(str,x,y);
+}
+
+/* ============ 环境元素 ============ */
+function grassTuft(x,y,c='rgba(90,150,50,0.5)',s=1){
+  ctx.save();ctx.translate(x,y);ctx.scale(s*SC,s*SC);
+  ctx.strokeStyle=c;ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-3,-5);ctx.moveTo(0,0);ctx.lineTo(0,-6);ctx.moveTo(0,0);ctx.lineTo(3,-5);ctx.stroke();
+  ctx.restore();
+}
+function flower(x,y,color='#FFE066'){
+  for(let i=0;i<5;i++){const a=i/5*Math.PI*2;circle(x+Math.cos(a)*3.4*SC,y+Math.sin(a)*3.4*SC,2.6*SC,color);}
+  circle(x,y,2.2*SC,'#FFF8E7');
+}
+function bush(x,gy,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(0,2,16,5,'rgba(32,51,15,0.16)');
+  circle(-8,-4,10,'#4E8C2A');circle(8,-4,10,'#57A038');circle(0,-10,12,'#6DBE42');
+  circle(-3,-14,4,'rgba(190,240,140,0.5)');ctx.restore();
+}
+function tree(x,gy,s=1,fruit=null){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(2,2,26,9,'rgba(32,51,15,0.18)');
+  poly([[-7,0],[7,0],[5,-34],[-5,-34]],'#8B5A2B');
+  poly([[2,0],[7,0],[5,-34],[2,-34]],'rgba(90,60,30,0.18)');
+  const dark='#3F7A24',mid='#6DBE42',hi='rgba(190,240,140,0.45)';
+  circle(-14,-44,17,dark);circle(14,-44,17,dark);circle(0,-56,21,dark);
+  circle(-14,-47,15,mid);circle(14,-47,15,mid);circle(0,-59,19,mid);
+  circle(-7,-66,8,hi);
+  if(fruit){for(const [fx,fy] of [[-16,-46],[10,-52],[18,-40],[-4,-64],[4,-44]])
+    {circle(fx,fy,3.6,fruit);circle(fx-1,fy-1,1.1,'rgba(255,255,255,0.7)');}}
+  ctx.restore();
+}
+function fence(x,gy,segs=4,gap=26,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  for(let i=0;i<=segs;i++){
+    const px=i*gap;
+    poly([[px-3,0],[px+3,0],[px+3,-22],[px,-27],[px-3,-22]],'#C99A60','#8B5A2B',1);
+    circle(px-1,-18,1,'rgba(255,240,200,0.6)');
+  }
+  rr(-2,-18,segs*gap+4,4,2,'#A87842');rr(-2,-9,segs*gap+4,4,2,'#A87842');
+  ctx.restore();
+}
+function hayBale(x,gy,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(2,2,22,7,'rgba(32,51,15,0.18)');
+  rr(-18,-18,36,18,4,'#D9AC4E');ellipse(0,-18,18,7,'#F2D88A');
+  ctx.strokeStyle='rgba(150,105,40,0.5)';ctx.lineWidth=1.2;
+  for(const dx of [-10,-2,7]){ctx.beginPath();ctx.moveTo(dx,-13);ctx.lineTo(dx+2,-2);ctx.stroke();}
+  ctx.restore();
+}
+function rock(x,gy,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(2,2,14,5,'rgba(32,51,15,0.16)');
+  poly([[-12,0],[-7,-11],[3,-13],[11,-6],[12,0]],'#9AA3A0','#6E7774',1.5);
+  poly([[-7,-11],[3,-13],[0,-4],[-12,0]],'#B7BFBC');
+  ctx.restore();
+}
+function well(x,gy,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(2,2,30,10,'rgba(32,51,15,0.18)');
+  ellipse(0,-6,24,10,'#8B5A2B');ellipse(0,-6,18,7,'#2E6D86');
+  rr(-24,-30,8,26,2,'#A87842');rr(16,-30,8,26,2,'#A87842');
+  poly([[-30,-30],[0,-46],[30,-30],[24,-28],[0,-41],[-24,-28]],'#C0563F','#5B3E22',1.5);
+  ctx.restore();
+}
+function beehive(x,gy,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(2,2,14,5,'rgba(32,51,15,0.16)');
+  for(let i=0;i<3;i++)rr(-10+i,-8-i*8,20-i*2,9,3,i%2?'#E0A94E':'#F0C86A');
+  circle(0,-3,2.5,'#5B3E22');ctx.restore();
+}
+
+/* ============ 水体 ============ */
+function pond(x,y,rx,ry){
+  rx*=SC;ry*=SC;
+  ellipse(x,y+4*SC,rx+8*SC,ry+6*SC,'rgba(95,150,55,0.45)');
+  ellipse(x,y+2*SC,rx+3*SC,ry+2*SC,'#A8D06A');
+  const g=ctx.createLinearGradient(x,y-ry,x,y+ry);g.addColorStop(0,'#8FE0F0');g.addColorStop(1,'#3FA8C9');
+  ellipse(x,y,rx,ry,g,'rgba(255,255,255,0.75)',2.5*SC);
+  ellipse(x-rx*0.25,y-ry*0.1,rx*0.4,ry*0.42,null,'rgba(234,251,255,0.7)',1.6*SC);
+  ellipse(x+rx*0.3,y+ry*0.15,rx*0.25,ry*0.3,null,'rgba(234,251,255,0.5)',1.4*SC);
+  circle(x+rx*0.5,y-2*SC,7*SC,'#5FAA45');circle(x+rx*0.5+2*SC,y-3*SC,2*SC,'rgba(255,255,255,0.5)');
+  circle(x-rx*0.55,y+3*SC,5*SC,'#5FAA45');
+}
+function stream(x1,y1,x2,y2,hw){
+  hw*=SC;
+  const wave=u=>Math.sin(u*7)*6*SC;
+  ctx.beginPath();
+  for(let i=0;i<=16;i++){const u=i/16,x=x1+(x2-x1)*u,y=y1+(y2-y1)*u+wave(u);
+    i===0?ctx.moveTo(x,y-hw):ctx.lineTo(x,y-hw);}
+  for(let i=16;i>=0;i--){const u=i/16,x=x1+(x2-x1)*u,y=y1+(y2-y1)*u+wave(u);ctx.lineTo(x,y+hw);}
+  ctx.closePath();
+  const g=ctx.createLinearGradient(x1,y1,x2,y2);g.addColorStop(0,'#AFE6F2');g.addColorStop(1,'#4FA9CC');
+  ctx.fillStyle=g;ctx.fill();ctx.strokeStyle='rgba(255,255,255,0.6)';ctx.lineWidth=2*SC;ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,0.5)';ctx.lineWidth=1.6*SC;
+  for(let i=1;i<=8;i++){const u=i/9,x=x1+(x2-x1)*u,y=y1+(y2-y1)*u+wave(u)+Math.sin(u*12)*hw*0.4;
+    ctx.beginPath();ctx.moveTo(x-8*SC,y);ctx.lineTo(x+8*SC,y);ctx.stroke();}
+}
+function bridge(x,y,s=1){
+  ctx.save();ctx.translate(x,y);ctx.scale(s*SC,s*SC);
+  rr(-58,-14,116,22,5,'#B9884F','#7A5230',2);
+  for(let i=-52;i<52;i+=13){line(i,-14,i,-14+22,'rgba(122,82,48,0.55)',1.5);}
+  rr(-60,-20,10,30,3,'#8B5A2B');rr(50,-20,10,30,3,'#8B5A2B');
+  ctx.beginPath();ctx.moveTo(-60,-20);ctx.quadraticCurveTo(0,-42,60,-20);
+  ctx.lineTo(60,-14);ctx.quadraticCurveTo(0,-34,-60,-14);ctx.closePath();
+  ctx.fillStyle='#A87842';ctx.fill();ctx.strokeStyle='#7A5230';ctx.lineWidth=2;ctx.stroke();
+  ctx.restore();
+}
+
+/* ============ 道路 ============ */
+function dirtRoad(points,w){
+  w*=SC;
+  ctx.save();
+  ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);
+  for(let i=1;i<points.length;i++){
+    const p0=points[i-1],p1=points[i];
+    const mx=(p0[0]+p1[0])/2,my=(p0[1]+p1[1])/2;
+    ctx.quadraticCurveTo(p0[0],p0[1],mx,my);
+  }
+  ctx.lineTo(points[points.length-1][0],points[points.length-1][1]);
+  ctx.strokeStyle='rgba(120,90,55,0.25)';ctx.lineWidth=w+8;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke();
+  ctx.strokeStyle='#D9C08A';ctx.lineWidth=w;ctx.stroke();
+  ctx.strokeStyle='rgba(255,240,200,0.35)';ctx.lineWidth=w*0.35;ctx.stroke();
+  ctx.restore();
+  // 石子
+  for(let i=0;i<points.length-1;i++){
+    const a=points[i],b=points[i+1];
+    for(let k=0;k<4;k++){
+      const u=(k+0.5)/4,x=a[0]+(b[0]-a[0])*u+(Math.sin(i*9+k*5)*10),y=a[1]+(b[1]-a[1])*u+(Math.cos(i*7+k*3)*6);
+      ellipse(x,y,3,1.8,'rgba(140,110,70,0.35)');
+    }
+  }
+}
+
+/* ============ 等距田地 ============ */
+function field(cx,cy,cols,rows,crops){
+  const hw=40*SC,hh=20*SC,d=11*SC;
+  const ox=cx-(((cols-1)/2)-((rows-1)/2))*hw;
+  const oy=cy-(((cols-1)/2)+((rows-1)/2))*hh;
+  // 基座大菱形土台
+  const bw=(cols+rows)/2*hw+10,bh=(cols+rows)/2*hh+6;
+  diamond(cx,cy+2,bw,bh,'rgba(32,51,15,0.15)');
+  poly([[cx-bw,cy],[cx,cy+bh],[cx,cy+bh+d],[cx-bw,cy+d]],'#5A3818','#4A2F14',1);
+  poly([[cx,cy+bh],[cx+bw,cy],[cx+bw,cy+d],[cx,cy+bh+d]],'#6A4320','#4A2F14',1);
+  diamond(cx,cy,bw,bh,'#8B6238','#5B3E22',2);
+  const order=[];
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)order.push({c,r});
+  order.sort((a,b)=>(a.c+a.r)-(b.c+b.r));
+  for(const {c,r} of order){
+    const sx=ox+(c-r)*hw,sy=oy+(c+r)*hh;
+    poly([[sx-hw,sy],[sx,sy+hh],[sx,sy+hh+d],[sx-hw,sy+d]],'#5A3818','#4A2F14',1);
+    poly([[sx,sy+hh],[sx+hw,sy],[sx+hw,sy+d],[sx,sy+hh+d]],'#6A4320','#4A2F14',1);
+    diamond(sx,sy,hw-2,hh-1,'#7A5230','#4A2F14',1);
+    const st=(crops&&crops[r*cols+c])||0;
+    if(st===1){for(const dx of [-16,0,16]){ctx.strokeStyle='#6DBE42';ctx.lineWidth=3*SC;ctx.beginPath();ctx.moveTo(sx+dx*SC,sy+3*SC);ctx.lineTo(sx+dx*SC-3*SC,sy-8*SC);ctx.stroke();circle(sx+dx*SC-3*SC,sy-9*SC,3*SC,'#8FD34F');}}
+    else if(st===2){for(const dx of [-16,0,16]){ctx.strokeStyle='#C9A83C';ctx.lineWidth=3*SC;ctx.beginPath();ctx.moveTo(sx+dx*SC,sy+3*SC);ctx.lineTo(sx+dx*SC-2*SC,sy-12*SC);ctx.stroke();circle(sx+dx*SC-2*SC,sy-14*SC,4.2*SC,'#F5C542','#C9A83C',1);}}
+  }
+}
+
+/* ============ 等距建筑 ============ */
+function isoBuilding(cx,baseY,cfg){
+  const {wall,wallDark,roof,roofDark,hw,hh,h,rh,feature}=cfg;
+  ctx.save();ctx.translate(cx,baseY);
+  ellipse(3,3,hw*1.2,hh*0.9,'rgba(32,51,15,0.22)');
+  poly([[-hw,0],[0,hh],[0,hh-h],[-hw,-h]],wall,'#5B3E22',1.6);
+  poly([[0,hh],[hw,0],[hw,-h],[0,hh-h]],wallDark,'#5B3E22',1.6);
+  const A=[0,-hh-h],B=[hw,-h],C=[0,hh-h],D=[-hw,-h];
+  poly([A,B,C,D],roofDark,'#5B3E22',1.6);
+  const A2=[0,-hh-h-rh],C2=[0,hh-h-rh];
+  poly([A2,B,C,C2],roof,'#5B3E22',1.6);
+  poly([A2,D,C,C2],roofDark,'#5B3E22',1.6);
+  line(A2[0],A2[1],C2[0],C2[1],'#5B3E22',2.2);
+  if(feature)feature(ctx,{hw,hh,h,rh});
+  ctx.restore();
+}
+function barn(cx,gy,s=1){
+  isoBuilding(cx,gy,{wall:'#D8634F',wallDark:'#9E3829',roof:'#8E3529',roofDark:'#6E281F',hw:36,hh:18,h:44,rh:22,s,
+    feature(c,p){poly([[-p.hw*0.72,-2],[-p.hw*0.2,7],[-p.hw*0.2,-p.h*0.78],[-p.hw*0.72,-p.h*0.9]],'#F2E2C4','#5B3E22',1.5);
+      line(-p.hw*0.72,-p.h*0.9,-p.hw*0.2,-p.h*0.78,'#5B3E22',1.5);
+      line(-p.hw*0.68,-p.h*0.86,-p.hw*0.24,-p.h*0.12,'#B98A55',2.2);
+      line(-p.hw*0.24,-p.h*0.86,-p.hw*0.68,-p.h*0.12,'#B98A55',2.2);
+      circle(0,-p.hh-p.h-p.rh*0.45,6,'#F2E2C4','#8E3529',1.5);}});
+}
+function workshop(cx,gy,s=1){
+  isoBuilding(cx,gy,{wall:'#F2E2C4',wallDark:'#AEA38D',roof:'#C0563F',roofDark:'#8E3529',hw:32,hh:16,h:40,rh:20,s,
+    feature(c,p){rr(14,-p.hh-p.h-p.rh-28,12,28,2,'#A05038','#5B3E22',1.5);rr(14,-p.hh-p.h-p.rh-28,12,4,1,'#7A3A28');
+      c.save();c.globalAlpha=0.42;circle(20,-p.hh-p.h-p.rh-34,5,'#FFF');circle(25,-p.hh-p.h-p.rh-45,6.5,'#FFF');circle(19,-p.hh-p.h-p.rh-58,8,'#FFF');c.restore();
+      rr(-p.hw*0.5,-p.h*0.7,16,18,2,'#A87842');}});
+}
+function orderBoard(cx,gy,s=1){
+  isoBuilding(cx,gy,{wall:'#C9975A',wallDark:'#97703F',roof:'#8B5A2B',roofDark:'#5B3E22',hw:28,hh:14,h:30,rh:12,s,
+    feature(c,p){line(0,-p.hh-p.h-p.rh-4,0,-p.hh-p.h-p.rh-40,'#8B5A2B',3);
+      poly([[2,-p.hh-p.h-p.rh-40],[26,-p.hh-p.h-p.rh-33],[2,-p.hh-p.h-p.rh-26]],'#E8604C','#5B3E22',1.5);
+      rr(-p.hw*0.55,-p.h*0.82,p.hw*1.1,22,2,'#FFF3DC','#8B5A2B',1.5);}});
+}
+function livestock(cx,gy,s=1){
+  isoBuilding(cx,gy,{wall:'#F0C86A',wallDark:'#B8933F',roof:'#C0563F',roofDark:'#8E3529',hw:40,hh:16,h:32,rh:16,s,
+    feature(c,p){rr(-p.hw*0.35,-p.h*0.72,p.hw*0.7,20,3,'#8B5A2B');
+      for(let i=-1;i<=1;i++){line(i*8,-p.h*0.55,i*8+3,-p.h*0.2,'#E8C46A',2);}}});
+}
+function windmill(cx,gy,t=0,s=1){
+  ctx.save();ctx.translate(cx,gy);ctx.scale(s*SC,s*SC);
+  ellipse(2,2,24,8,'rgba(32,51,15,0.2)');
+  poly([[-17,0],[17,0],[11,-60],[-11,-60]],'#F0E2C4');
+  poly([[5,0],[17,0],[11,-60],[4,-60]],'rgba(90,60,30,0.16)');
+  poly([[-14,-60],[0,-76],[14,-60]],'#A05038');
+  ctx.save();ctx.translate(0,-58);ctx.rotate(t);
+  for(let i=0;i<4;i++){ctx.rotate(Math.PI/2);rr(3,-3,30,6,2,'#F7F2E4');rr(26,-6,12,12,2,'#D9C9A8');}
+  circle(0,0,5,'#8B5A2B');ctx.restore();ctx.restore();
+}
+
+/* ============ 动物 ============ */
+function cow(x,gy,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(1,1,17,5,'rgba(32,51,15,0.18)');
+  rr(-15,-16,7,15,2,'#5B3E22');rr(8,-16,7,15,2,'#5B3E22');
+  ellipse(0,-20,16,10,'#F5F1E6');
+  ellipse(-7,-24,5,4,'#3A3330');ellipse(6,-18,4,3,'#3A3330');
+  ellipse(15,-26,8,7,'#F5F1E6');
+  ellipse(18,-29,2.4,1.8,'#E8A9A0');
+  poly([[12,-32],[14,-38],[17,-32]],'#E8C46A');poly([[18,-32],[21,-37],[21,-31]],'#E8C46A');
+  circle(17,-27,1.3,'#3A3330');ctx.restore();
+}
+function sheep(x,gy,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(1,1,15,5,'rgba(32,51,15,0.18)');
+  rr(-10,-12,5,12,2,'#3A3330');rr(6,-12,5,12,2,'#3A3330');
+  circle(-6,-18,8,'#F5F1E6');circle(6,-18,8,'#F5F1E6');circle(0,-22,9,'#FBF9F2');
+  ellipse(13,-19,6,6,'#3A3330');circle(14,-20,1.2,'#FFF');ctx.restore();
+}
+function chicken(x,gy,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(1,1,11,4,'rgba(32,51,15,0.18)');
+  line(-3,-4,-3,0,'#E89A3C',2);line(3,-4,3,0,'#E89A3C',2);
+  ellipse(0,-10,10,8,'#F5D24A');circle(7,-16,5.5,'#F5D24A');
+  poly([[6,-21],[8,-25],[10,-21]],'#E8604C');poly([[10,-21],[12,-24],[13,-20]],'#E8604C');
+  poly([[11,-16],[17,-14],[11,-12]],'#E89A3C');circle(9,-17,1.2,'#3A3330');
+  ellipse(-6,-10,4,5,'#EBC23E');ctx.restore();
+}
+
+/* ============ 红叶树 / 红白筒仓 / 玩家农舍 / 围栏牧场 / 石板路 ============ */
+function redTree(x,gy,s=1){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s*SC,s*SC);
+  ellipse(2,2,26,9,'rgba(32,51,15,0.18)');
+  poly([[-7,0],[7,0],[5,-34],[-5,-34]],'#8B5A2B');
+  poly([[2,0],[7,0],[5,-34],[2,-34]],'rgba(70,35,20,0.2)');
+  circle(-14,-44,17,'#8E2F2A');circle(14,-44,17,'#8E2F2A');circle(0,-56,21,'#8E2F2A');
+  circle(-14,-47,15,'#C7433A');circle(14,-47,15,'#C7433A');circle(0,-59,19,'#C7433A');
+  circle(-7,-66,8,'#E8674E');circle(11,-62,6,'#E8674E');circle(0,-71,5,'rgba(255,180,150,0.5)');
+  ctx.restore();
+}
+function silo(cx,gy,s=1){
+  ctx.save();ctx.translate(cx,gy);ctx.scale(s*SC,s*SC);
+  ellipse(3,3,34,11,'rgba(32,51,15,0.22)');
+  const w=46,h=80;
+  const g=ctx.createLinearGradient(-w/2,0,w/2,0);
+  g.addColorStop(0,'#B8C0BE');g.addColorStop(0.35,'#EEF2EE');g.addColorStop(0.75,'#D8DFDA');g.addColorStop(1,'#A8B2AF');
+  ctx.fillStyle=g;ctx.fillRect(-w/2,-h,w,h);
+  ellipse(0,-h,w/2,9,'#F2F5F1','#9AA4A1',1.5);
+  // 红色横箍
+  for(const ry of [-14,-42,-68]){rr(-w/2,ry,w,8,0,'#C8402F','#8E2A20',1);}
+  // 银色锥顶
+  ctx.beginPath();ctx.moveTo(-w/2-4,-h);ctx.lineTo(0,-h-30);ctx.lineTo(w/2+4,-h);ctx.closePath();
+  ctx.fillStyle='#9BA5A2';ctx.fill();ctx.strokeStyle='#6E7774';ctx.lineWidth=2;ctx.stroke();
+  ctx.beginPath();ctx.moveTo(-w/2-4,-h);ctx.lineTo(0,-h-30);ctx.lineTo(0,-h);ctx.closePath();
+  ctx.fillStyle='#C3CBC7';ctx.fill();
+  circle(0,-h-32,3,'#6E7774');
+  ctx.restore();
+}
+/** 贴墙小窗（billboard 简化，Q 版等距下视觉可接受） */
+function houseWindow(cx,cy,w,h){
+  rr(cx-w/2-2,cy-h/2-2,w+4,h+4,2,'#F6EBD2','#A89068',1.2);
+  rr(cx-w/2,cy-h/2,w,h,1.5,'#8FC4D8','#6E95A5',1);
+  line(cx,cy-h/2+1,cx,cy+h/2-1,'rgba(255,255,255,0.85)',1.4);
+  line(cx-w/2+1,cy,cx+w/2-1,cy,'rgba(255,255,255,0.85)',1.4);
+  rr(cx-w/2-3,cy+h/2+1,w+6,4,1,'#D9CBA8');
+}
+/** 玩家农场主屋：场景正中心的视觉焦点，比其它建筑大一号 */
+function playerHouse(cx,gy,s=1){
+  ctx.save();ctx.translate(cx,gy);ctx.scale(s*SC,s*SC);
+  const hw=84,hh=38,h=82,rh=46;
+  // 影子 + 双层石台基
+  ellipse(6,12,146,52,'rgba(32,51,15,0.26)');
+  diamond(0,16,132,56,'#C8B48C','#9E8A62',2);
+  diamond(0,10,124,52,'#EDE0BC','#A89068',1.5);
+  // 墙体（左亮右暗）
+  poly([[-hw,0],[0,hh],[0,hh-h],[-hw,-h]],'#F6EBD2','#B7A582',2);
+  poly([[0,hh],[hw,0],[hw,-h],[0,hh-h]],'#DFD1B0','#B7A582',2);
+  // 墙脚石基
+  poly([[-hw,0],[0,hh],[0,hh-10],[-hw,-10]],'#C8B48C');
+  poly([[0,hh],[hw,0],[hw,-10],[0,hh-10]],'#B09A72');
+  // 屋顶（深灰蓝人字顶）
+  const A=[0,-hh-h],B=[hw,-h],C=[0,hh-h],D=[-hw,-h];
+  const A2=[0,-hh-h-rh],C2=[0,hh-h-rh];
+  poly([A2,B,C,C2],'#5B6E7A','#3A4A54',2);
+  poly([A2,D,C,C2],'#465865','#2E3D46',2);
+  line(A2[0],A2[1],C2[0],C2[1],'#2E3D46',3);
+  // 老虎窗（屋顶中央）
+  const dw=-hh-h-rh*0.5;
+  poly([[-17,dw+16],[17,dw+16],[12,dw-6],[-12,dw-6]],'#F6EBD2','#3A4A54',1.5);
+  poly([[-19,dw-6],[0,dw-20],[19,dw-6]],'#5B6E7A','#3A4A54',1.5);
+  houseWindow(0,dw+5,13,12);
+  // 烟囱 x2 + 炊烟
+  const chim=(x,y)=>{poly([[x-9,y+14],[x+9,y+14],[x+8,y-26],[x-8,y-26]],'#D97B5A','#8E4A32',1.5);
+    rr(x-11,y-30,22,7,2,'#E8CFC0','#8E4A32',1.5);};
+  chim(-36,-hh-h-rh*0.72);chim(36,-hh-h-rh*0.6);
+  ctx.save();ctx.globalAlpha=0.38;
+  circle(-36,-hh-h-rh*0.72-44,8,'#FFF');circle(-30,-hh-h-rh*0.72-60,11,'#FFF');circle(-38,-hh-h-rh*0.72-78,13,'#FFF');
+  ctx.restore();
+  // 左墙两扇窗
+  houseWindow(-hw*0.66,hh*0.34-h*0.62,17,18);
+  houseWindow(-hw*0.24,hh*0.76-h*0.62,17,18);
+  // 右墙两扇窗
+  houseWindow(hw*0.30,hh*0.70-h*0.6,16,17);
+  houseWindow(hw*0.70,hh*0.30-h*0.6,16,17);
+  // 正门 + 门廊（左墙中段）
+  const dx=-hw*0.46,dy=hh*0.46;
+  poly([[dx-13,dy+5],[dx+13,dy+5],[dx+13,dy-32],[dx-13,dy-32]],'#B5563C','#7A3A28',2);
+  circle(dx+8,dy-14,2.2,'#F2D27E');
+  // 门廊顶棚 + 立柱
+  poly([[dx-22,dy-34],[dx+22,dy-34],[dx+30,dy-46],[dx-14,dy-46]],'#8E5A38','#5B3E22',2);
+  line(dx-20,dy-34,dx-20,dy+4,'#A87842',4);line(dx+20,dy-34,dx+20,dy+4,'#A87842',4);
+  rr(dx-20,dy+2,40,6,2,'#C8B48C','#9E8A62',1);
+  // 门前石板路（延伸出台基）
+  for(let i=0;i<4;i++)ellipse(dx+8+i*15,dy+16+i*11,11-i,5,'#E6DCC0','#BCAE8E',1);
+  ctx.restore();
+}
+/** 围栏牧场：等距菱形草地 + 木栅栏 + 动物 */
+function fencedPen(cx,cy,w,d,animals=[]){
+  w*=SC;d*=SC;
+  diamond(cx,cy+3*SC,w,d,'rgba(32,51,15,0.16)');
+  diamond(cx,cy,w,d,'#93CE5B','#6FAE3F',2*SC);
+  // 四边栅栏：等距菱形边上均匀布桩
+  const corners=[[cx,cy-d],[cx+w,cy],[cx,cy+d],[cx-w,cy]];
+  for(let e=0;e<4;e++){
+    const a=corners[e],b=corners[(e+1)%4];
+    for(let i=0;i<=6;i++){
+      const t=i/6,px=a[0]+(b[0]-a[0])*t,py=a[1]+(b[1]-a[1])*t;
+      poly([[px-2.5*SC,py+2*SC],[px+2.5*SC,py+2*SC],[px+2.5*SC,py-13*SC],[px,py-17*SC],[px-2.5*SC,py-13*SC]],'#C99A60','#8B5A2B',1);
+      if(i<6){
+        const nx=a[0]+(b[0]-a[0])*(i+1)/6,ny=a[1]+(b[1]-a[1])*(i+1)/6;
+        line(px,py-8*SC,nx,ny-8*SC,'#A87842',2.5*SC);line(px,py-14*SC,nx,ny-14*SC,'#A87842',2.5*SC);
+      }
+    }
+  }
+  for(const a of animals)a.fn(cx+(a.x-cx)*SC,cy+(a.y-cy)*SC,a.s||1);
+}
+/** 主屋前弧形木栅栏（沿椭圆弧布桩，开口朝石板路） */
+function woodFenceArc(cx,cy,rx){
+  rx*=SC;
+  const a0=Math.PI*0.12,a1=Math.PI*0.88,n=13;
+  for(let i=0;i<=n;i++){
+    const a=a0+(a1-a0)*i/n,x=cx+Math.cos(a)*rx,y=cy+Math.sin(a)*rx*0.32;
+    poly([[x-2.5*SC,y+1*SC],[x+2.5*SC,y+1*SC],[x+2.5*SC,y-13*SC],[x,y-17*SC],[x-2.5*SC,y-13*SC]],'#C99A60','#8B5A2B',1);
+    if(i<n){const a2=a0+(a1-a0)*(i+1)/n,nx=cx+Math.cos(a2)*rx,ny=cy+Math.sin(a2)*rx*0.32;
+      line(x,y-8*SC,nx,ny-8*SC,'#A87842',2.5*SC);line(x,y-13*SC,nx,ny-13*SC,'#A87842',2.5*SC);}
+  }
+}
+/** 石板步道：沿折线铺不规则石板 */
+function stonePath(points){
+  for(let i=0;i<points.length-1;i++){
+    const a=points[i],b=points[i+1],n=Math.max(2,Math.round(Math.hypot(b[0]-a[0],b[1]-a[1])/22));
+    for(let k=0;k<=n;k++){
+      const t=k/n,x=a[0]+(b[0]-a[0])*t+(Math.sin(i*7+k*3)*3*SC),y=a[1]+(b[1]-a[1])*t+(Math.cos(i*5+k*4)*2*SC);
+      ellipse(x,y,9*SC,4.5*SC,'#E4DAC0','#BCAC8A',1);
+    }
+  }
+}
+/** 花坛：木框 + 密集花簇 */
+function flowerBed(x,y,w,h){
+  w*=SC;h*=SC;
+  rr(x-w/2,y-h/2,w,h,4*SC,'#A87842','#7A5230',2*SC);
+  rr(x-w/2+3*SC,y-h/2+3*SC,w-6*SC,h-6*SC,3*SC,'#6E9E3E');
+  for(let i=0;i<Math.floor(w*h/90/SC);i++){
+    const fx=x-w/2+8*SC+(i*13*SC)%(w-16*SC),fy=y-h/2+8*SC+Math.floor(i/(w-16*SC))*13*SC%(h-14*SC);
+    flower(fx,fy,['#FFE066','#FF9EB5','#FFFFFF','#FF7A5C'][i%4]);
+  }
+}
+
+/* ============ 标签 ============ */
+function sign(x,y,label){
+  rr(x-46,y-14,92,26,7,'rgba(60,40,20,0.82)','rgba(255,235,190,0.6)',1.5);
+  txt(label,x,y+4,{size:13,color:'#FFF6E0',align:'center',weight:'bold'});
+}
+
+/* ============ 世界布局 ============ */
+const WX=20,WY=120,WW=2000,WH=1200; // 世界绘制区
+
+function drawGround(){
+  ctx.save();ctx.translate(WX,WY);
+  // 大地形圆角块
+  rr(0,0,WW,WH,40,'#6FAE3F');
+  // 草地深浅斑块
+  const patches=[[180,180,220,120,'#79BB48'],[900,140,260,150,'#66A638'],[1500,200,300,160,'#79BB48'],
+    [120,720,260,180,'#66A638'],[760,760,300,180,'#79BB48'],[1420,780,320,190,'#66A638'],
+    [520,430,200,140,'#74B844'],[1180,470,240,150,'#6AA83A']];
+  for(const [x,y,w,h,c] of patches){ctx.save();ctx.globalAlpha=0.55;rr(x,y,w,h,40,c);ctx.restore();}
+  // 边缘深草收边
+  ctx.globalAlpha=0.35;rr(0,0,WW,WH,40,null,'#4E8C2A',10);ctx.globalAlpha=1;
+  // 草点/花（伪随机散布，避开水域大致区域）
+  let seed=12345;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+  for(let i=0;i<520;i++){
+    const x=rnd()*WW,y=rnd()*WH;
+    if(x>1380&&x<1900&&y>150&&y<480)continue; // 池塘区
+    if(x>1350&&x<1880&&y>560&&y<780)continue; // 池塘2
+    if(rnd()>0.86)flower(x,y,[ '#FFE066','#FF9EB5','#FFFFFF','#FFD15C'][Math.floor(rnd()*4)]);
+    else grassTuft(x,y,'rgba(80,145,45,0.45)',0.8+rnd()*0.5);
+  }
+  ctx.restore();
+}
+
+function render(){
+  ctx.clearRect(0,0,2040,1380);
+  ctx.fillStyle='#243026';ctx.fillRect(0,0,2040,1380);
+
+  // 顶部标题
+  rr(20,16,2000,86,14,'#3A2E20');
+  txt('欢乐农场 · 全场景美术表现图',48,56,{size:28,color:'#FFF6E0',weight:'bold'});
+  txt('45° 等距俯视 · 世界 2000×1200（≈5 屏宽）· 玩家主屋位于场景正中心 · 可自由拖动探索',50,82,{size:14,color:'#C9B48A'});
+  rr(1500,34,500,50,10,'#5B3E22');
+  txt('Q 版厚涂卡通 · 2:1 等距 · 暗面=亮面×0.72',1750,65,{size:14,color:'#FFF6E0',align:'center',weight:'bold'});
+
+  drawGround();
+  ctx.save();ctx.translate(WX,WY);
+
+  // ---- 斜 45° T 形道路（全图仅此一条）----
+  // T 的横笔：沿等距轴 +0.5，整体下移 1/4 视口高（180px），方程 y=0.5x+560，从左边缘斜贯至下边界
+  dirtRoad([[-20,550],[400,760],[800,960],[1200,1160],[1280,1200]],40);
+  // T 的竖笔（柄）：随横笔下移，新交点约 (580,850)，沿等距轴 -0.5 直达主屋门口 (961,660)
+  dirtRoad([[520,881],[760,761],[961,660]],42);
+  // 门口短石板：衔接 T 字尾端与门廊台阶
+  stonePath([[945,672],[961,660]]);
+
+  // ================= 核心农场（视口内 · 玩家第一屏）=================
+  // 锚点全部不动：主屋 (1000,600)、T 路、视口 x=667..1067 / y=384..1104
+  // 本次布局：核心农田贴竖路；谷仓/工坊/订单板三入口建筑贴下方横路斜排；其余装饰避让
+  // 竖路 y=-0.5x+1141；横路 y=0.5x+560
+  sign(1000,350,'★ 玩家农场 · 主屋（视口焦点）');
+  // 主屋背景树：紧贴主屋左右衬出白墙，右侧树部分出框形成延伸感
+  redTree(880,470,1.0);redTree(1090,480,0.95);
+  tree(800,420,0.8,'#F5A623');tree(1170,450,0.8);
+  // 主屋（视觉焦点，锚点不动）
+  playerHouse(1000,600,1.12);
+  // 主屋前花园：花坛/栅栏/水井沿屋基下缘铺开，不压竖路（竖路 x=900 处 y≈691）
+  flowerBed(920,790,64,30);flowerBed(1040,790,60,28);
+  woodFenceArc(1000,730,190);
+  hayBale(880,660,0.85);hayBale(1100,660,0.85);
+  well(1010,840,0.9);
+  bush(940,800,0.8);bush(1075,800,0.8);
+  for(const [gx,gy] of [[900,620],[1080,620],[940,700],[1060,700]])grassTuft(gx,gy,'rgba(90,150,50,0.6)',1.2);
+
+  // ---- 核心农田：贴竖路上侧（竖路 x=770 处 y=756；5×4 田底约 y=721，留 35px 不压路）----
+  sign(770,470,'核心农田 · 沿竖路');
+  field(770,670,5,4,[2,1,2,0,2, 1,2,1,2,1, 2,1,2,1,2, 1,2,0,2,1]);
+  silo(620,540,0.85);
+  redTree(590,560,0.85);tree(610,640,0.75);
+  flowerBed(880,610,56,26);
+  hayBale(650,640,0.75);
+
+  // ---- 三入口建筑：沿下方横路上侧斜排（横路 y=0.5x+560；建筑底边贴路，baseY≈横路y-建筑半高）----
+  // 谷仓(720)横路y=920→baseY=900；工坊(840)横路y=980→baseY=962；订单板(960)横路y=1040→baseY=1024
+  barn(720,900,0.95);        // 谷仓 → 背包入口
+  workshop(840,962,0.95);    // 工坊 → 配方入口
+  orderBoard(960,1024,0.95); // 订单板 → 订单入口
+  hayBale(660,1020,0.8);
+  bush(1050,1040,0.8);
+
+  // ---- 竖路沿线装饰（竖路上方空白区）----
+  well(620,760,0.85);
+  bush(640,840,0.8);
+
+  // ================= 左上外围：果园蜂场（视口上方）=================
+  sign(680,180,'果园 · 蜂场');
+  redTree(560,290,0.95);redTree(680,270,1);tree(780,300,0.95,'#F5A623');
+  tree(700,390,0.85,'#E8604C');redTree(820,360,0.9);
+  beehive(600,450,0.9);beehive(640,458,0.8);
+  windmill(830,250,0.4,0.95);
+  bush(580,420,0.9);bush(760,430,0.85);
+
+  // ================= 右上：湖区 + 木桥 + 码头 =================
+  sign(1600,180,'湖区 · 木桥');
+  pond(1620,330,190,86);
+  bridge(1620,350,1);
+  redTree(1460,250,0.9);tree(1840,260,0.95);redTree(1900,340,0.85);
+  bush(1480,420,0.9);bush(1800,430,0.85);
+  rr(1740,350,90*SC,16*SC,3*SC,'#B9884F','#7A5230',1.5*SC);
+  for(const px of [1750,1780,1810])line(px,366,px,366+16*SC,'#8B5A2B',3*SC);
+
+  // ================= 左下：围栏畜牧区 =================
+  sign(320,650,'围栏牧场 · 畜牧区');
+  livestock(150,800,0.95);
+  fencedPen(400,880,190,74,[
+    {fn:cow,x:340,y:880,s:0.95},{fn:cow,x:450,y:900,s:0.9},
+    {fn:sheep,x:390,y:930,s:0.9},{fn:sheep,x:480,y:940,s:0.85},
+    {fn:chicken,x:320,y:930,s:0.85},{fn:chicken,x:420,y:960,s:0.8},
+  ]);
+  hayBale(110,940,1);hayBale(150,955,0.8);
+  redTree(70,760,0.85);bush(600,880,0.9);
+  fencedPen(200,1040,110,44,[
+    {fn:chicken,x:170,y:1045,s:0.85},{fn:chicken,x:220,y:1052,s:0.8},{fn:chicken,x:250,y:1038,s:0.8},
+  ]);
+
+  // ================= 视口下部：二号田 + 菜畦（横路之下）=================
+  sign(720,992,'二号田'); // 标牌在田顶(1009)上方、横路(y≈920)下方，避开谷仓(720,900)与工坊(840,962)
+  field(800,1050,4,3,[1,2,1, 2,0,2, 1,2,1, 2,1,0]);
+  // 装饰菜畦
+  for(let col=0;col<3;col++){
+    const dx=680+col*54*SC;
+    diamond(dx,1010,26*SC,13*SC,'#8B6238','#5B3E22',1.5*SC);
+    for(const sx of [-12,0,12]){ctx.strokeStyle='#C9D94F';ctx.lineWidth=2.5*SC;ctx.beginPath();ctx.moveTo(dx+sx*SC,1010+2*SC);ctx.lineTo(dx+sx*SC-2*SC,1010-10*SC);ctx.stroke();circle(dx+sx*SC-2*SC,1010-12*SC,3*SC,'#D9E85F');}
+  }
+  tree(560,1080,0.9);
+  flower(1080,1080,'#FFE066');flower(1110,1090,'#FF9EB5');
+
+  // ================= 中下（视口右侧外）：水井独立点 =================
+  sign(1220,940,'灌溉水井');
+  well(1220,980,1);
+  redTree(1300,760,0.9);
+
+  // ================= 右下：仓储加工聚落 + 花圃 =================
+  sign(1660,660,'仓储 · 加工聚落');
+  silo(1400,900,0.85);
+  barn(1540,900,0.92);
+  workshop(1700,920,0.92);
+  orderBoard(1840,900,0.92);
+  livestock(1780,1080,0.8);
+  flowerBed(1560,1100,120,50);
+  fence(1450,1100,4,24,0.7);
+  rock(1920,900,0.9);rock(1380,1020,0.8);
+  redTree(1940,700,0.9);bush(1420,740,0.9);
+
+  // ---- 溪流（从池塘下沿蜿蜒流出，与水体相接）----
+  stream(1620,416,1540,650,16);
+  stream(1540,650,1600,860,14);
+  bush(1520,700,0.8);bush(1640,800,0.75);
+  rock(1560,760,0.8);
+
+  ctx.restore();
+
+  // ================= 视口框 + 拖动指示 =================
+  // 视口 400×720：在中心主屋区基础上向左移动三分之一视口宽（约 133px）→ x=667..1067, y=384..1104
+  // 主屋地面锚点 (1000,600) 仍落在视口内（横向偏右、相对高度约 0.3 → 上半部分）
+  const vx=WX+667,vy=WY+384,vw=400,vh=720;
+  ctx.save();
+  ctx.strokeStyle='#FF4D4F';ctx.lineWidth=3;ctx.setLineDash([12,8]);
+  ctx.strokeRect(vx,vy,vw,vh);ctx.setLineDash([]);
+  rr(vx-2,vy-30,190,26,6,'#FF4D4F');
+  txt('初始视口 400×720',vx+93,vy-11,{size:13,color:'#FFF',align:'center',weight:'bold'});
+  // 拖动范围箭头（横向）
+  const ay=WY+WH+34;
+  ctx.strokeStyle='#FFD23F';ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(WX+40,ay);ctx.lineTo(WX+WW-40,ay);ctx.stroke();
+  for(const [x,dir] of [[WX+40,1],[WX+WW-40,-1]]){
+    poly([[x,ay],[x+14*dir,ay-8],[x+14*dir,ay+8]],'#FFD23F');
+  }
+  txt('← 可拖动范围 ≈ 2000px（约 5 屏宽）→',WX+WW/2,ay-12,{size:15,color:'#FFD23F',align:'center',weight:'bold'});
+  ctx.restore();
+
+  // 底部说明
+  txt('分区：核心农场 / 果园蜂场 / 湖区木桥 / 畜牧牧场 / 二号田水井 / 仓储加工聚落　　·　　均为 45° 等距手绘风格',WX+10,WY+WH+74,{size:14,color:'#9FB59E'});
+}
+render();
+</script>
+</body>
+</html>

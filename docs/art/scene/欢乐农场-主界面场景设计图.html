@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>欢乐农场 · 主界面场景设计图 v1.0</title>
+<style>
+  html,body{margin:0;padding:0;background:#EDEAE2;}
+  canvas{display:block;}
+</style>
+</head>
+<body>
+<canvas id="sheet" width="1400" height="1000"></canvas>
+<script>
+const ctx = document.getElementById('sheet').getContext('2d');
+
+/* ============ 基础绘制 helper ============ */
+function rr(x, y, w, h, r, fill, stroke, lw=1){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+}
+function circle(x,y,r,fill,stroke,lw=1){
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+}
+function ellipse(x,y,rx,ry,fill,stroke,lw=1,rot=0){
+  ctx.beginPath();ctx.ellipse(x,y,rx,ry,rot,0,Math.PI*2);
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+}
+function poly(pts,fill,stroke,lw=1){
+  ctx.beginPath();ctx.moveTo(pts[0][0],pts[0][1]);
+  for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i][0],pts[i][1]);
+  ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+}
+function diamond(cx,cy,hw,hh,fill,stroke,lw=1){
+  poly([[cx,cy-hh],[cx+hw,cy],[cx,cy+hh],[cx-hw,cy]],fill,stroke,lw);
+}
+function line(x1,y1,x2,y2,color,lw=1){
+  ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);
+  ctx.strokeStyle=color;ctx.lineWidth=lw;ctx.stroke();
+}
+function txt(str,x,y,opt={}){
+  const {size=14,color='#3A2E20',align='left',weight='normal',baseline='alphabetic'}=opt;
+  ctx.font=`${weight} ${size}px "Microsoft YaHei","PingFang SC",sans-serif`;
+  ctx.textAlign=align;ctx.textBaseline=baseline;ctx.fillStyle=color;ctx.fillText(str,x,y);
+  ctx.textBaseline='alphabetic';
+}
+function arrow(x1,y1,x2,y2,color){
+  line(x1,y1,x2,y2,color,2);
+  const a=Math.atan2(y2-y1,x2-x1);
+  poly([[x2,y2],[x2-10*Math.cos(a-0.4),y2-10*Math.sin(a-0.4)],
+        [x2-10*Math.cos(a+0.4),y2-10*Math.sin(a+0.4)]],color);
+}
+
+/* ============ 场景元素（设计域 400×720） ============ */
+function cloud(x,y,s){
+  ctx.save();ctx.translate(x,y);ctx.scale(s,s);
+  ctx.strokeStyle='rgba(184,216,232,0.9)';ctx.lineWidth=1;
+  ellipse(0,0,22,10,'#FFFFFF','rgba(184,216,232,0.9)',1);
+  ellipse(-13,3,13,7,'#FFFFFF','rgba(184,216,232,0.9)',1);
+  ellipse(14,3,14,7,'#FFFFFF','rgba(184,216,232,0.9)',1);
+  ellipse(2,-6,12,8,'#FFFFFF','rgba(184,216,232,0.9)',1);
+  ctx.restore();
+}
+function hill(y,amp,color,phase){
+  ctx.beginPath();ctx.moveTo(0,720);ctx.lineTo(0,y);
+  for(let x=0;x<=400;x+=16) ctx.lineTo(x,y+Math.sin(x*0.02+phase)*amp);
+  ctx.lineTo(400,720);ctx.closePath();ctx.fillStyle=color;ctx.fill();
+}
+function tree(x,gy,s){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s,s);
+  ellipse(2,2,24,8,'rgba(32,51,15,0.18)');
+  poly([[-6,0],[6,0],[4,-30],[-4,-30]],'#8B5A2B');
+  circle(-12,-40,16,'#4E8C2A');circle(12,-40,15,'#4E8C2A');circle(0,-50,19,'#6DBE42');
+  circle(-5,-56,8,'rgba(180,235,130,0.55)');
+  ctx.restore();
+}
+function pond(x,y,rx,ry){
+  ellipse(x,y+3,rx+6,ry+5,'rgba(168,208,106,0.5)');
+  const g=ctx.createLinearGradient(x,y-ry,x,y+ry);
+  g.addColorStop(0,'#7FD4E8');g.addColorStop(1,'#3FA8C9');
+  ellipse(x,y,rx,ry,g,'rgba(255,255,255,0.7)',2);
+  ellipse(x-rx*0.2,y,rx*0.35,ry*0.4,null,'rgba(234,251,255,0.7)',1.5);
+  circle(x+rx*0.45,y-2,6,'#5FAA45');
+}
+function windmill(x,gy,s){
+  ctx.save();ctx.translate(x,gy);ctx.scale(s,s);
+  ellipse(3,2,22,7,'rgba(32,51,15,0.16)');
+  poly([[-15,0],[15,0],[9,-52],[-9,-52]],'#E4DCC4');
+  poly([[4,0],[15,0],[9,-52],[3,-52]],'rgba(90,60,30,0.14)');
+  poly([[-12,-52],[0,-66],[12,-52]],'#A05038');
+  ctx.translate(0,-50);
+  for(let i=0;i<4;i++){ctx.rotate(Math.PI/2);rr(3,-3,26,5,2,'#F7F2E4');rr(21,-5,10,10,2,'#D9C9A8');}
+  circle(0,0,4,'#8B5A2B');ctx.restore();
+}
+
+/* 等距立体建筑骨架（方案 §4.4）：左亮右暗 + 2:1 菱形顶 + 棱线 */
+function isoBuilding(cx,baseY,s,cfg){
+  const {wall,wallDark,roof,roofDark,hw,hh,h,rh}=cfg;
+  ctx.save();ctx.translate(cx,baseY);ctx.scale(s,s);
+  ellipse(3,2,hw*1.15,hh*0.8,'rgba(32,51,15,0.20)');
+  // 底座两侧面
+  poly([[-hw,0],[0,hh],[0,hh-h],[-hw,-h]],wall,'#5B3E22',1.5);      // 左前亮面
+  poly([[0,hh],[hw,0],[hw,-h],[0,hh-h]],wallDark,'#5B3E22',1.5);    // 右前暗面
+  // 顶面（屋檐菱形）
+  const A=[0,-hh-h],B=[hw,-h],C=[0,hh-h],D=[-hw,-h];
+  poly([A,B,C,D],roofDark,'#5B3E22',1.5);
+  // 人字屋顶坡面 + 屋脊
+  const A2=[0,-hh-h-rh],C2=[0,hh-h-rh];
+  poly([A2,B,C,C2],roof,'#5B3E22',1.5);       // 右坡（受光）
+  poly([A2,D,C,C2],roofDark,'#5B3E22',1.5);   // 左坡（背光）
+  line(A2[0],A2[1],C2[0],C2[1],'#5B3E22',2);  // 屋脊棱线
+  cfg.feature && cfg.feature(ctx);
+  ctx.restore();
+}
+
+/* 建筑专属剪影特征 */
+const FEAT={
+  barn(ctx){ // X 门 + 阁楼圆窗
+    poly([[-26,-4],[-8,5],[-8,-30],[-26,-39]],'#F2E2C4','#5B3E22',1.5);
+    line(-26,-39,-8,-30,'#5B3E22',1.5);
+    line(-24,-37,-10,-6,'#B98A55',2);line(-10,-37,-24,-6,'#B98A55',2);
+    circle(0,-hh0()-24,5,'#F2E2C4','#8E3529',1.5);
+    function hh0(){return 17;}
+  },
+  workshop(ctx){ // 高烟囱 + 弯烟柱（竖向最高点）
+    rr(14,-h0()-rh0()-26,11,26,2,'#A05038','#5B3E22',1.5);
+    rr(14,-h0()-rh0()-26,11,4,1,'#7A3A28');
+    ctx.save();ctx.globalAlpha=0.45;
+    circle(20,-h0()-rh0()-32,5,'#FFF');circle(24,-h0()-rh0()-42,6.5,'#FFF');circle(19,-h0()-rh0()-54,8,'#FFF');
+    ctx.restore();
+    function h0(){return 36;}function rh0(){return 18;}
+  },
+  order(ctx){ // 旗杆三角旗（细长突起）
+    line(0,-h0()-rh0()-6,0,-h0()-rh0()-40,'#8B5A2B',3);
+    poly([[1,-h0()-rh0()-40],[24,-h0()-rh0()-33],[1,-h0()-rh0()-26]],'#E8604C','#5B3E22',1.5);
+    function h0(){return 30;}function rh0(){return 12;}
+  },
+  livestock(ctx){ // 弧顶已由扁长盒体现；外伸木栅栏
+    for(const bx of [-44,40]){rr(bx,-20,5,20,2,'#B9884F');}
+    rr(-46,-16,92,4,2,'#A87842');rr(-46,-7,92,4,2,'#A87842');
+  }
+};
+
+/* 田地（新 iso 参数） */
+const ISO={originX:200,originY:196,halfW:50,halfH:26,depth:12};
+function soilBlock(cx,cy,state){
+  const {halfW:hw,halfH:hh,depth:d}=ISO;
+  // 侧壁
+  poly([[cx-hw,cy],[cx,cy+hh],[cx,cy+hh+d],[cx-hw,cy+d]],'#5A3818','#4A2F14',1);
+  poly([[cx,cy+hh],[cx+hw,cy],[cx+hw,cy+d],[cx,cy+hh+d]],'#6A4320','#4A2F14',1);
+  // 顶面
+  diamond(cx,cy,hw,hh,'#7A5230','#4A2F14',1);
+  if(state===1){ // 生长
+    for(const dx of [-22,0,22]){line(cx+dx,cy+4,cx+dx-3,cy-8,'#6DBE42',3);circle(cx+dx-3,cy-9,3,'#8FD34F');}
+  }else if(state===2){ // 成熟
+    for(const dx of [-22,0,22]){line(cx+dx,cy+4,cx+dx-2,cy-12,'#C9A83C',3);circle(cx+dx-2,cy-14,4.5,'#F5C542','#C9A83C',1);}
+  }
+}
+
+/* ============ 绘制左侧场景 ============ */
+function drawScene(){
+  ctx.save();
+  ctx.translate(30,92);ctx.scale(1.075,1.075);
+  // 裁剪到 400×720
+  ctx.beginPath();ctx.rect(0,0,400,720);ctx.clip();
+  // ① 天空
+  const sky=ctx.createLinearGradient(0,0,0,300);
+  sky.addColorStop(0,'#8FD8F5');sky.addColorStop(1,'#CFEEDD');
+  ctx.fillStyle=sky;ctx.fillRect(0,0,400,720);
+  // 太阳 + 光晕（增强）
+  ctx.save();ctx.globalAlpha=0.3;circle(330,68,44,'#FFC93C');ctx.restore();
+  circle(330,68,25,'#FFE9A8');
+  cloud(70,86,1);cloud(232,52,0.72);cloud(360,132,0.6);
+  // ② 远景丘陵 + 风车轮廓
+  hill(256,20,'rgba(120,170,90,0.45)',0);
+  hill(286,26,'rgba(104,158,70,0.6)',1.4);
+  ctx.save();ctx.globalAlpha=0.55;windmill(338,300,0.55);ctx.restore();
+  hill(316,22,'rgba(88,140,60,0.75)',2.8);
+  // 草地
+  ctx.fillStyle='#6FAE3F';ctx.fillRect(0,330,400,390);
+  // ③ 农田主舞台：平台 + 9 地块（画家算法）
+  const cx=200, cy=ISO.originY+2*ISO.halfH; // 中心地块 (1,1)
+  const pHw=ISO.halfW*3.75,pHh=ISO.halfH*3.75;
+  diamond(cx,cy,pHw,pHh,'rgba(32,51,15,0.15)');
+  diamond(cx,cy-6,pHw,pHh,'#9A6B3F','#5B3E22',2);
+  const states=[2,1,2, 1,2,1, 2,1,2];
+  for(let row=0;row<3;row++)for(let col=0;col<3;col++){
+    const sx=ISO.originX+(col-row)*ISO.halfW;
+    const sy=ISO.originY+(col+row)*ISO.halfH;
+    soilBlock(sx,sy,states[row*3+col]);
+  }
+  // ④ 过渡带：小径 → 池塘 → 树（产出动线）
+  ctx.save();ctx.globalAlpha=0.9;
+  for(let i=0;i<5;i++){
+    const sy=372+i*26,sw=20-i*2;
+    ellipse(200+Math.sin(i*1.4)*10,sy,sw,7,'#E6D9B0','rgba(160,135,85,0.6)',1.5);
+  }
+  ctx.restore();
+  tree(52,470,0.78);tree(352,468,0.82);
+  pond(300,486,40,16);
+  // ⑤ 聚落建筑带（错落纵深：后排 0.80 / 前排 0.92）
+  isoBuilding(96,556,0.80,{wall:'#D8634F',wallDark:'#9E3829',roof:'#8E3529',roofDark:'#6E281F',hw:34,hh:17,h:40,rh:20,feature:FEAT.barn});
+  isoBuilding(304,556,0.80,{wall:'#F0C86A',wallDark:'#B8933F',roof:'#C0563F',roofDark:'#8E3529',hw:38,hh:15,h:30,rh:16,feature:FEAT.livestock});
+  isoBuilding(160,628,0.92,{wall:'#F2E2C4',wallDark:'#AEA38D',roof:'#C0563F',roofDark:'#8E3529',hw:30,hh:15,h:36,rh:18,feature:FEAT.workshop});
+  isoBuilding(248,628,0.92,{wall:'#C9975A',wallDark:'#97703F',roof:'#8B5A2B',roofDark:'#5B3E22',hw:28,hh:14,h:30,rh:12,feature:FEAT.order});
+  // 建筑标签
+  const label=(x,y,t)=>{rr(x-34,y-10,68,20,10,'rgba(60,40,20,0.82)','rgba(255,235,190,0.55)',1.5);txt(t,x,y,{size:12,color:'#FFF6E0',align:'center',weight:'bold'});};
+  label(96,572,'🏠 仓库');label(304,572,'🐄 牧场');
+  label(160,650,'🏭 加工');label(248,650,'📋 订单');
+  // 动线箭头（田地→小径→池塘→聚落）
+  ctx.save();ctx.setLineDash([5,5]);
+  arrow(200,352,200,392,'rgba(255,201,60,0.9)');
+  arrow(214,438,290,474,'rgba(255,201,60,0.85)');
+  arrow(300,510,240,560,'rgba(255,201,60,0.8)');
+  ctx.restore();
+  // ⑥ 底部 HUD
+  rr(10,662,380,44,14,'rgba(255,255,255,0.82)','rgba(91,62,34,0.25)',1.5);
+  txt('↔ 拖动查看农场',200,684,{size:13,color:'#7A6A50',align:'center'});
+  txt('点击建筑进入功能',200,698,{size:10,color:'#9A8A70',align:'center'});
+  ctx.restore();
+}
+
+/* ============ 绘制整张设计稿 ============ */
+function drawSheet(){
+  ctx.clearRect(0,0,1400,1000);
+  ctx.fillStyle='#EDEAE2';ctx.fillRect(0,0,1400,1000);
+  // 顶部标题条
+  rr(0,0,1400,68,0,'#3A2E20');
+  txt('欢乐农场 · 主界面场景设计图',28,42,{size:26,color:'#FFF6E0',weight:'bold'});
+  txt('v1.0 · 2026-11-24 · 依据《主界面美术重设计方案》落地视觉稿',30,60,{size:12,color:'#C9B48A'});
+  rr(1120,18,250,32,8,'#5B3E22');
+  txt('45° 俯视 · 等距聚落 · 六段分区',1245,39,{size:12,color:'#FFF6E0',align:'center',weight:'bold'});
+
+  // 左侧场景卡片（场景 400×720 ×1.075 = 430×774，裁剪区须完整覆盖）
+  rr(22,84,438,782,16,'#FFFFFF','#D9CDB4',2);
+  txt('目标主场景（设计域 400×720）',30,104,{size:12,color:'#8A7A60',weight:'bold'});
+  ctx.save();ctx.beginPath();ctx.rect(30,112,430,774);ctx.clip();
+  drawScene();
+  ctx.restore();
+
+  // 右侧规格区
+  const RX=486;
+  // —— 锚点卡 ——
+  rr(RX,84,884,92,14,'#FFFFFF','#D9CDB4',2);
+  txt('风格锚点 v1.1（逐字复用，不改 GDD 已确认项）',RX+18,110,{size:15,color:'#3A2E20',weight:'bold'});
+  txt('Q 版厚涂卡通 · 45° 等距 · 左上主光 · 暗面=亮面×0.72 · 外轮廓 1.5px #5B3E22',RX+18,134,{size:12,color:'#6A5A44'});
+  txt('禁忌：正面立面建筑 / 三栋以上同构轮廓 / 纯黑描边 / 主体与背景同明度 / 照搬 IP 造型',RX+18,156,{size:12,color:'#B05038'});
+
+  // —— 六段分区 ——
+  rr(RX,188,884,188,14,'#FFFFFF','#D9CDB4',2);
+  txt('垂直六段分区（视觉动线）',RX+18,214,{size:15,color:'#3A2E20',weight:'bold'});
+  const seg=[
+    ['①','天空层','0–160','渐变 / 太阳 / 视差云','#8FD8F5'],
+    ['②','远景层','160–270','丘陵剪影 + 风车轮廓（纵深）','#A7C97A'],
+    ['③','农田主舞台','200–420','3×3 等距平台，视觉重心','#7A5230'],
+    ['④','过渡带','420–510','小径 → 池塘 → 树的产出动线','#6FAE3F'],
+    ['⑤','聚落建筑带','510–650','四建筑前后两排错落','#C9503F'],
+    ['⑥','底部 HUD','650–700','拖动提示 + 状态入口','#FFC93C'],
+  ];
+  seg.forEach((s,i)=>{
+    const y=230+i*23;
+    rr(RX+18,y-13,22,18,5,s[4]);txt(s[0],RX+29,y,{size:11,color:'#FFF',align:'center',weight:'bold'});
+    txt(s[1],RX+50,y,{size:12,color:'#3A2E20',weight:'bold'});
+    txt(s[2],RX+150,y,{size:11,color:'#8A7A60'});
+    txt(s[3],RX+228,y,{size:12,color:'#5B3E22'});
+  });
+
+  // —— 色彩板 + 明度阶梯 ——
+  rr(RX,388,432,168,14,'#FFFFFF','#D9CDB4',2);
+  txt('六色色彩板（对齐现有 token）',RX+18,414,{size:15,color:'#3A2E20',weight:'bold'});
+  const pal=[
+    ['#8FD8F5','天空主色','已确认'],['#6FAE3F','草地主色','P1 建议'],
+    ['#7A5230','土壤主色','P1 建议'],['#C9503F','建筑暖红','已确认'],
+    ['#5B3E22','木牌深棕','已确认'],['#FFC93C','强调金','已确认'],
+  ];
+  pal.forEach((p,i)=>{
+    const col=i%3,row=Math.floor(i/3);
+    const x=RX+18+col*138,y=428+row*60;
+    rr(x,y,128,52,8,p[0],'rgba(0,0,0,0.12)',1);
+    txt(p[0],x+8,y+38,{size:12,color:i===0||i===5?'#5B3E22':'#FFF6E0',weight:'bold'});
+    txt(p[1],x+8,y+18,{size:11,color:i===0||i===5?'#5B3E22':'#FFF',weight:'bold'});
+    txt(p[2],x+120,y+18,{size:9,color:i===0||i===5?'#6A5A44':'rgba(255,255,255,0.85)',align:'right'});
+  });
+
+  rr(RX+444,388,440,168,14,'#FFFFFF','#D9CDB4',2);
+  txt('明度阶梯（灰度校验须分三段）',RX+462,414,{size:15,color:'#3A2E20',weight:'bold'});
+  const lum=[
+    ['#F5C542','高光 80–95','作物/金币'],['#F2E2C4','主体亮面 60–80','受光墙/草地'],
+    ['#7A5230','中间调 40–60','土壤/谷仓红'],['#8E3529','暗部 25–40','屋顶/木牌'],
+    ['#5B3E22','阴影描边 5–20','rgba(32,51,15,.2)'],
+  ];
+  lum.forEach((l,i)=>{
+    const y=426+i*24;
+    rr(RX+462,y,150,19,4,l[0],'rgba(0,0,0,0.1)');
+    txt(l[1],RX+622,y+14,{size:11,color:'#3A2E20',weight:'bold'});
+    txt(l[2],RX+770,y+14,{size:11,color:'#8A7A60'});
+  });
+
+  // —— 剪影校验 ——
+  rr(RX,568,884,196,14,'#FFFFFF','#D9CDB4',2);
+  txt('建筑剪影校验（10% 缩略下须可辨，禁三栋以上同构）',RX+18,594,{size:15,color:'#3A2E20',weight:'bold'});
+  const sil=[
+    {name:'谷仓 · 仓库',desc:'X 门 + 阁楼圆窗 + 双坡棱线',c:'#C9503F'},
+    {name:'工坊 · 加工',desc:'高烟囱 + 弯烟柱（竖向最高）',c:'#C0563F'},
+    {name:'订单板 · 订单',desc:'旗杆三角旗（细长突起）',c:'#8B5A2B'},
+    {name:'牲畜棚 · 牧场',desc:'扁宽弧顶 + 外伸栅栏（横向延展）',c:'#F0C86A'},
+  ];
+  sil.forEach((s,i)=>{
+    const x=RX+18+i*214,y=608;
+    rr(x,y,200,140,10,'#F4F1EA','#E0D6C0',1.5);
+    // 缩略剪影（纯色填充，模拟 10% 辨识）
+    ctx.save();ctx.translate(x+100,y+58);ctx.scale(0.9,0.9);ctx.translate(-100,-58);
+    if(i===0){ // 谷仓剪影
+      poly([[62,86],[82,86],[82,52],[62,52]],s.c);poly([[58,52],[72,30],[86,52]],'#8E3529');circle(72,44,4,'#F4F1EA');
+    }else if(i===1){ // 工坊剪影
+      poly([[64,86],[84,86],[84,54],[64,54]],s.c);poly([[60,54],[74,36],[88,54]],'#8E3529');rr(80,18,7,20,1,'#A05038');
+    }else if(i===2){ // 订单板剪影
+      rr(70,40,5,46,1,'#8B5A2B');rr(60,44,26,22,2,'#C9975A');line(72,40,72,16,'#8B5A2B',3);poly([[73,16],[94,22],[73,28]],'#E8604C');
+    }else{ // 牲畜棚剪影
+      poly([[54,86],[94,86],[94,58],[54,58]],s.c);ellipse(74,58,22,12,'#C0563F');
+      rr(50,66,4,20,1,'#B9884F');rr(94,66,4,20,1,'#B9884F');line(50,70,98,70,'#A87842',3);
+    }
+    ctx.restore();
+    txt(s.name,x+100,y+108,{size:12,color:'#3A2E20',align:'center',weight:'bold'});
+    txt(s.desc,x+100,y+128,{size:10,color:'#7A6A50',align:'center'});
+  });
+
+  // —— 落地参数 ——
+  rr(RX,776,432,196,14,'#FFFFFF','#D9CDB4',2);
+  txt('落地参数（改哪几个数）',RX+18,802,{size:15,color:'#3A2E20',weight:'bold'});
+  const prm=[
+    ['iso.halfW','54 → 50','平台收进视口'],
+    ['iso.halfH','28 → 26','维持 2:1'],
+    ['iso.originY','172 → 196','农田定位'],
+    ['平台系数','cols+0.9 → +0.75','左右留 12.5px'],
+    ['土壤顶面色','#9A6B3F → #7A5230','压暗一档'],
+    ['草地色','#7CC24A → #6FAE3F','拉开明度'],
+  ];
+  prm.forEach((p,i)=>{const y=824+i*23;
+    txt(p[0],RX+18,y,{size:12,color:'#3A2E20',weight:'bold'});
+    txt(p[1],RX+150,y,{size:12,color:'#B05038'});
+    txt(p[2],RX+278,y,{size:11,color:'#8A7A60'});
+  });
+
+  rr(RX+444,776,440,196,14,'#FFFFFF','#D9CDB4',2);
+  txt('建筑错落坐标与热区',RX+462,802,{size:15,color:'#3A2E20',weight:'bold'});
+  const bld=[
+    ['谷仓','后','100 / 556','0.80'],['牲畜棚','后','304 / 556','0.80'],
+    ['工坊','前','160 / 628','0.92'],['订单板','前','248 / 628','0.92'],
+  ];
+  txt('建筑',RX+462,824,{size:11,color:'#8A7A60'});
+  txt('排',RX+560,824,{size:11,color:'#8A7A60'});
+  txt('cx / cy',RX+620,824,{size:11,color:'#8A7A60'});
+  txt('scale',RX+770,824,{size:11,color:'#8A7A60'});
+  bld.forEach((b,i)=>{const y=848+i*24;
+    txt(b[0],RX+462,y,{size:12,color:'#3A2E20',weight:'bold'});
+    txt(b[1],RX+560,y,{size:12,color:i<2?'#8A7A60':'#B05038'});
+    txt(b[2],RX+620,y,{size:12,color:'#3A2E20'});
+    txt(b[3],RX+770,y,{size:12,color:'#3A2E20'});
+  });
+  txt('硬约束：前后排热区互不重叠；冲突时收窄前排 w 至 72',RX+462,958,{size:10,color:'#B05038'});
+}
+
+drawSheet();
+</script>
+</body>
+</html>

@@ -97,6 +97,31 @@ export function hitTile(sx, sy, cols, rows, p = ISO_DEFAULT) {
 }
 
 /**
+ * v0.18：命中「可独立移动的地块」。
+ * 地块位置不再是网格公式推导，而是每块自己的世界坐标，因此按实体遍历判定。
+ * 从前往后（cy 大的先判定）保证视觉上盖在上面的一块优先命中。
+ * @param {number} sx 世界X
+ * @param {number} sy 世界Y
+ * @param {Array<{index:number,cx:number,cy:number}>} tiles 地块实体
+ * @param {Object} p 等距参数
+ * @returns {number|null} 命中的地块索引
+ */
+export function hitTileAt(sx, sy, tiles, p = ISO_DEFAULT) {
+  if (!Array.isArray(tiles)) return null;
+  const list = [...tiles].sort((a, b) => b.cy - a.cy);
+  for (const t of list) {
+    if (!Number.isFinite(t.cx) || !Number.isFinite(t.cy)) continue;
+    if (pointInDiamond(sx, sy, t.cx, t.cy, p)) return t.index;
+    // 2.5D 侧壁容差（与 hitTile 同口径）
+    if (sy > t.cy && sy <= t.cy + p.halfH + p.depth &&
+        Math.abs(sx - t.cx) <= p.halfW * (1 - Math.abs(sy - t.cy - p.halfH) / (p.halfH + p.depth))) {
+      return t.index;
+    }
+  }
+  return null;
+}
+
+/**
  * 生成画家算法绘制顺序（深度 row+col 升序，越靠前越后画）
  * @param {number} cols 列数
  * @param {number} rows 行数

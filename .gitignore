@@ -28,3 +28,6 @@ project.private.config.json
 
 # WorkBuddy 工作日志（本地记忆，非项目交付物）
 .workbuddy/
+
+# 本地回滚快照（体积大，仅留本地，不进版本库）
+.backup/

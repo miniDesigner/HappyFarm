@@ -19,9 +19,15 @@ class SaveSystem {
       version: 1,
       savedAt: Math.floor(Date.now() / 1000),
       player: state.player.toJSON(),
+      settings: state.settings ? { ...state.settings } : null, // v0.39：玩家设置随存档持久化
       tiles: state.tiles.map(t => t.toJSON()),
       workshop: state.workshop ? state.workshop.toJSON() : null,
+      // v0.44：饲料厂独立生产槽随存档持久化；旧档缺字段时 GameState 补空闲槽
+      feedMill: state.feedMill ? state.feedMill.toJSON() : null,
       habitats: state.habitats ? state.habitats.map(h => h.toJSON()) : [],
+      demo: state.getDemoSaveData ? state.getDemoSaveData() : null,
+      // v0.54：好友/摊位状态（旧档无此字段时 GameState 用默认值补齐）
+      social: state.getSocialSaveData ? state.getSocialSaveData() : null,
     };
     const data = JSON.stringify(payload);
     if (typeof wx !== 'undefined' && wx.setStorageSync) {

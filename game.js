@@ -9,42 +9,28 @@
  */
 
 import Game from './src/game/Game.js';
+import { readDisplayInfo, applyCanvasSize } from './src/utils/viewport.js';
 
-// ============ 1. Canvas + 屏幕信息 ============
+// ============ 1. Canvas + 屏幕信息（统一走 viewport 适配） ============
+// 画布物理尺寸严格按「逻辑屏幕 × pixelRatio」设置，绝不用 safeArea.height 改画布高度，
+// 否则缓冲区宽高比与显示区不一致，画面会被纵向压缩（本次修复的核心问题）。
 const canvas = wx.createCanvas();
 const ctx = canvas.getContext('2d');
+const display = applyCanvasSize(canvas, ctx, readDisplayInfo());
 
-function _displayInfo() {
-  if (typeof wx.getWindowInfo === 'function') {
-    try {
-      const win = wx.getWindowInfo();
-      if (win && win.screenWidth && win.screenHeight) {
-        return {
-          screenWidth: win.screenWidth,
-          screenHeight: win.screenHeight,
-          pixelRatio: win.pixelRatio || 1,
-          safeArea: win.safeArea || null,
-        };
-      }
-    } catch (e) { /* 降级 */ }
-  }
-  const info = wx.getSystemInfoSync();
-  return {
-    screenWidth: info.screenWidth,
-    screenHeight: info.screenHeight,
-    pixelRatio: info.pixelRatio || 1,
-    safeArea: info.safeArea || null,
-  };
-}
-
-const display = _displayInfo();
-canvas.width = display.screenWidth * display.pixelRatio;
-canvas.height = display.screenHeight * display.pixelRatio;
-ctx.scale(display.pixelRatio, display.pixelRatio);
-
-// ============ 2. 启动游戏 ============
-const game = new Game(canvas, ctx, display.screenWidth, display.screenHeight);
+// ============ 2. 启动游戏（把安全区交给渲染层做内容避让） ============
+const game = new Game(canvas, ctx, display.screenWidth, display.screenHeight, display.safeArea);
 game.start();
+
+// ============ 2.5 运行期尺寸变化同步（横竖屏切换 / 分屏 / 模拟器切机型） ============
+// 必须同时更新画布、ctx 变换与渲染视口；只改后者会造成画面拉伸压缩。
+if (typeof wx.onWindowResize === 'function') {
+  wx.onWindowResize(() => {
+    const next = readDisplayInfo();
+    applyCanvasSize(canvas, ctx, next);
+    game.resize(next.screenWidth, next.screenHeight, next.safeArea);
+  });
+}
 
 // ============ 3. 被动分享 ============
 if (typeof wx.onShareAppMessage === 'function') {
