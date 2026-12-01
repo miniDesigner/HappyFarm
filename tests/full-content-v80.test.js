@@ -245,10 +245,20 @@ test('v0.82：系统按钮仅商店/好友；10 栋功能建筑解锁态与点�
   assert.equal(fbs.fbPeddler.unlocked, false, '商贩车需 6 级');
   assert.match(fbs.fbPeddler.reason, /6 级/);
 
-  // 未解锁建筑：点击只提示，不开面板
+  // v0.83：未解锁建筑照常开面板，面板内容区改为锁定态（🔒 + N 级解锁），不再只弹 toast
   tapWorld(h, fbs.fbPeddler);
+  assert.equal(h.ui.panel, 'businessSell', '未解锁渠道建筑也打开对应面板');
+  assert.equal(h.ui.businessSellChannel, 'peddler');
+  assert.equal(h.ui.featureLocked?.id, 'fbPeddler');
+  assert.equal(h.ui.featureLocked?.unlockLevel, 6);
+  assert.equal(h.ui.featureLocked?.name, '商贩车');
+  assert.match(h.ui.featureLocked?.reason || '', /6 级/);
+  assert.equal(h.ui.toast, null, '不再只弹 toast 拦截');
+  h.redraw();
+  assert.equal(Object.keys(h.ui._businessSellRects).length, 0, '锁定态下不注册任何出售热区');
+  h.input._closeTopPanel();
   assert.equal(h.ui.panel, null);
-  assert.match(h.ui.toast.text, /6 级/);
+  assert.equal(h.ui.featureLocked, null, '关闭面板清除锁定态');
 
   // 三栋功能馆各自直开对应面板，且标签栏已移除
   const inModal = (rects) => Object.values(rects).every(r =>

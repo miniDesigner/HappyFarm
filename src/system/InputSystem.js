@@ -234,6 +234,8 @@ class InputSystem {
     const ui = this.ui;
     const panel = ui.panel;
     ui.panel = null;
+    // v0.83：离开面板时清除建筑锁定态，避免下次从别处打开面板误显示锁定
+    ui.featureLocked = null;
     if (panel === 'build') {
       ui.panel = 'inventory';
     } else if (panel === 'shop') {
@@ -451,6 +453,30 @@ class InputSystem {
       : this.state.canPlaceAt(snap.x, snap.y, null, !!isPlot);
   }
 
+  /**
+   * v0.84：记住「放置结束要重开的商店来源」。
+   * 从底部抽屉拿起商品后抽屉隐藏，放置提交/取消后据此恢复到原分类与原返回面板，
+   * 让「拖出→放置→再买一个」成为连续动线，不强制玩家重新点左下角商店。
+   */
+  _rememberShopSource() {
+    const ui = this.ui;
+    ui._shopReopen = {
+      category: ui.shopCategory || 'breeding',
+      returnPanel: ui._shopReturnPanel || null,
+    };
+  }
+
+  /** v0.84：放置收尾后重开商店（仅当本次放置确实由商店发起） */
+  _reopenShopAfterPlace() {
+    const ui = this.ui;
+    const src = ui._shopReopen;
+    if (!src) return;
+    ui._shopReopen = null;
+    ui.shopCategory = src.category;
+    ui._shopReturnPanel = src.returnPanel;
+    ui.panel = 'shop';
+  }
+
   /** 开始从商店卡片拖出：先进入放置模式，越过阈值才提交落地 */
   _shopDragStart(shopId, x, y) {
     const d = this._shopDrag;
@@ -460,6 +486,7 @@ class InputSystem {
     d.startX = d.lastX = x;
     d.startY = d.lastY = y;
     // 拿起底部抽屉卡片即关闭抽屉露出场景；此时还未扣费，非法落点直接取消
+    this._rememberShopSource();
     this.ui.panel = null;
     const w = this._worldAt(200, 360);
     this.ui.placement = { shopId, wx: w.x, wy: w.y, valid: false };
@@ -504,7 +531,11 @@ class InputSystem {
     const wx = ghost.wx, wy = ghost.wy;
     const result = this.state.placeBuilding(ghost.shopId, wx, wy);
     this.ui.toast = { text: result.msg, remaining: result.ok ? 1.6 : 2.0 };
-    if (result.ok) this.ui.placement = null;
+    if (result.ok) {
+      this.ui.placement = null;
+      // v0.84：完成放置后自动重开商店抽屉（仅当从商店发起的放置）
+      this._reopenShopAfterPlace();
+    }
     return result.ok;
   }
 
@@ -512,6 +543,8 @@ class InputSystem {
   _cancelPlacement() {
     this.ui.placement = null;
     this.ui._reposition = null;
+    // v0.84：取消放置视为本次「拖出」结束，同样回到原商店抽屉
+    this._reopenShopAfterPlace();
   }
 
   /**
@@ -597,8 +630,12 @@ class InputSystem {
       const mr = ui._modalRect;
       const outsideModal = mr && !pointInRect(dx, dy, mr.x, mr.y, mr.w, mr.h);
       if (onCloseBtn || outsideModal) {
+        const wasShop = ui.panel === 'shop';
         this._closeTopPanel();
-        return;
+        // v0.84：商店是常驻抽屉——点抽屉外/建筑时先关商店，再让本次点击继续命中
+        // 左下角按钮或场景建筑（弹新窗口）；✕ 关闭仍然到此为止。
+        // 其余面板保持原有「关闭即吞点击」语义，避免 ghost click 穿透误触。
+        if (!(wasShop && !onCloseBtn)) return;
       }
     }
 
@@ -665,11 +702,14 @@ class InputSystem {
       // 点卡片 = 拿起建筑进入放置模式（拖出由手势层处理，落点才扣费）
       const shopId = this._shopItemAt(dx, dy);
       if (shopId) {
+        this._rememberShopSource();
         ui.panel = null;
         // v0.52：清障扩建是「服务型商品」，无实体可放，点击直接执行
         if (getShopItem(shopId)?.effect === 'expand') {
           const result = state.expandLand();
           ui.toast = { text: result.msg, remaining: 2.0 };
+          // 扩建是一次性服务、不进放置模式，执行即恢复商店抽屉
+          this._reopenShopAfterPlace();
           return;
         }
         const w = this._worldAt(200, 360);
@@ -1041,27 +1081,31 @@ class InputSystem {
       state.refreshFriends();
       return;
     }
-    // v0.82 功能建筑：邮报/6 渠道/繁华/成就/图鉴全部由场景建筑进入（左下角不再有对应按钮）
+    // v0.83 功能建筑：邮报/6 渠道/繁华/成就/图鉴全部由场景建筑进入（左下角不再有对应按钮）。
+    // 未解锁建筑照常打开对应面板，由面板内容区呈现锁定态 + N 级解锁（详见 RenderSystem._drawFeatureLockedPanel）。
     const wFeature = this._worldAt(dx, dy);
     for (const rect of Object.values(ui._featureBuildingRects || {})) {
       if (!pointInRect(wFeature.x, wFeature.y, rect.x, rect.y, rect.w, rect.h)) continue;
-      if (!rect.unlocked) {
-        ui.toast = { text: rect.reason || '尚未解锁', remaining: 2 };
-        return;
-      }
+      ui.featureLocked = rect.unlocked ? null : {
+        id: rect.id, kind: rect.kind, name: rect.name, icon: rect.icon,
+        unlockLevel: rect.unlockLevel, reason: rect.reason || '',
+      };
       ui._shopReturnPanel = null;
       if (rect.kind === 'newspaper') {
-        if (!state.isSystemUnlocked('newspaper')) { this._notifyLockedSystem('newspaper'); return; }
         ui.newspaperPage = 0;
         ui.panel = 'newspaper';
+        if (ui.featureLocked) return; // 锁定态下不拉邮报数据
+        if (!state.isSystemUnlocked('newspaper')) { this._notifyLockedSystem('newspaper'); return; }
         state.refreshNewspaper();
         return;
       }
       if (rect.kind === 'channel') {
-        const v = state.getBusinessViews().find(x => x.id === rect.channelId);
-        if (!v || !v.available) {
-          ui.toast = { text: v?.reason || '渠道暂不可用', remaining: 2 };
-          return;
+        if (!ui.featureLocked) {
+          const v = state.getBusinessViews().find(x => x.id === rect.channelId);
+          if (!v || !v.available) {
+            ui.toast = { text: v?.reason || '渠道暂不可用', remaining: 2 };
+            return;
+          }
         }
         ui.businessSellChannel = rect.channelId;
         ui.businessSellPage = 0;
@@ -1448,7 +1492,16 @@ class InputSystem {
         return;
       }
       // v0.7 优先级 2：商店面板（页签切换 / 卡片拖出）
+      // v0.84：商店是「非模态抽屉」——抽屉外的场景照常可拖动浏览；
+      // 只有落在抽屉内的起手才走页签/卡片/服务型商品逻辑。
       if (this.ui.panel === 'shop') {
+        const mr = this.ui._modalRect;
+        const inDrawer = mr && pointInRect(p.x, p.y, mr.x, mr.y, mr.w, mr.h);
+        if (!inDrawer) {
+          // 抽屉外起手：允许平移背景；轻点由 handleTap 的 outsideModal 关闭商店
+          gesture.mode = 'pan';
+          return;
+        }
         const catId = this._shopCategoryAt(p.x, p.y);
         if (catId) {
           this.ui.shopCategory = catId;
@@ -1466,6 +1519,9 @@ class InputSystem {
           this._shopDragStart(shopId, p.x, p.y);
           return;
         }
+        // 抽屉内空白（标题/边角）：吞掉，避免穿透到场景
+        gesture.dispatched = true;
+        return;
       }
       if (this.ui.panel) {
         // v0.78 P0-B：清障面板内起手 → 进入滑动清理模式（累计横向距离）

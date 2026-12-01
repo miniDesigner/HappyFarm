@@ -19,6 +19,18 @@ import { getGameConfig } from '../data/ConfigLoader.js';
 /** 场景元素统一尺寸系数（与定稿 HTML 保持一致） */
 export const SC = 0.5;
 
+/**
+ * v0.85：颜色明暗微调——把 #RRGGBB 按 delta 提亮/压暗，用于等距 2.5D 的左右面/屋顶明暗分层。
+ * 只接受 hex 颜色；非法输入原样返回，避免美术数值表误写时抛错。
+ */
+function shade(hex, delta) {
+  if (typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const n = parseInt(hex.slice(1), 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+    .map(v => Math.max(0, Math.min(255, v + delta)));
+  return '#' + ch.map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
 /* ============ v0.29 场景精简开关（可恢复） ============
  * 现阶段场景只保留：玩家住房、粮仓、仓库、订单板、种植地块。
  * 其余定稿装饰（树/围栏/动物/湖泊/障碍/加工坊入口等）先隐藏，
@@ -912,31 +924,44 @@ export function drawArtPen(c, cx, baseY, shopId, animals, t, dragAction) {
 
 /* ============ v0.7 新增：商店推车 / 种植块 / 装饰建筑 ============ */
 
-/** 商店推车：条纹遮阳篷 + 木柜台 + 车轮，与定稿建筑同一等距画法 */
+/** v0.85：商店推车——改为以住房为基准的斜45°等距柜台（菱形台面 + 双侧面 + 双坡条纹篷） */
 function shopCart(cx, gy) {
   ctx.save(); ctx.translate(cx, gy);
-  ellipse(2, 3, 36, 11, 'rgba(32,51,15,0.22)');
-  // 车轮
-  for (const wx of [-21, 21]) {
-    circle(wx, -5, 8, '#6E4420', '#4A2F14', 1.6);
-    circle(wx, -5, 3, '#C99A60');
+  const hw = 34, hh = 15, h = 26;
+  ellipse(3, 4, hw * 1.15, hh * 1.1, 'rgba(32,51,15,0.22)');
+  // 车轮（挂在下沿两侧）
+  for (const wx of [-hw * 0.55, hw * 0.55]) {
+    circle(wx, 6, 7, '#6E4420', '#4A2F14', 1.6);
+    circle(wx, 6, 2.6, '#C99A60');
   }
-  // 柜台与支撑柱
-  rr(-31, -34, 62, 26, 4, '#C9975A', '#7A5230', 2);
-  rr(-28, -68, 5, 36, 2, '#8B5A2B');
-  rr(23, -68, 5, 36, 2, '#8B5A2B');
-  // 红白条纹篷
-  const seg = 11;
-  for (let i = 0; i < 6; i++) {
-    const x0 = -36 + i * seg;
-    poly([[x0, -68], [x0 + seg, -68], [x0 + seg - 3, -54], [x0 - 3, -54]],
-      i % 2 ? '#FFF3DC' : '#E8604C', '#A85038', 1);
+  // 柜台：等距菱形台面 + 左右厚度侧面
+  poly([[-hw, 0], [0, hh], [0, hh + h], [-hw, h]], '#A8743C', '#7A5230', 1.6);
+  poly([[0, hh], [hw, 0], [hw, h], [0, hh + h]], '#8E5F30', '#7A5230', 1.6);
+  diamond(0, 0, hw, hh, '#C9975A', '#7A5230', 2);
+  // 支撑柱（等距落点）
+  line(-hw * 0.62, -2, -hw * 0.62, -42, '#8B5A2B', 4);
+  line(hw * 0.62, -2, hw * 0.62, -42, '#8B5A2B', 4);
+  // 双坡条纹篷：左坡 + 右坡，沿等距两面上色
+  const rh = 22;
+  const A = [0, -hh - 42], B = [hw + 4, -42], C = [0, hh - 42], D = [-hw - 4, -42];
+  const seg = 4;
+  for (let i = 0; i < seg; i++) {
+    const t0 = i / seg, t1 = (i + 1) / seg;
+    const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    // 左坡 A-D-C：等距分条
+    const la0 = lerp(A, D, t0), la1 = lerp(A, D, t1);
+    const lc0 = lerp([0, A[1] - rh], C, t0), lc1 = lerp([0, A[1] - rh], C, t1);
+    poly([la0, la1, lc1, lc0], i % 2 ? '#FFF3DC' : '#E8604C', '#A85038', 1);
+    // 右坡 A-B-C
+    const rb0 = lerp(A, B, t1), rb1 = lerp(A, B, t0);
+    const rc0 = lerp([0, A[1] - rh], C, t1), rc1 = lerp([0, A[1] - rh], C, t0);
+    poly([rb0, rb1, rc1, rc0], i % 2 ? '#F3E4C8' : '#C94E3E', '#A85038', 1);
   }
-  poly([[-40, -68], [0, -82], [40, -68], [34, -66], [0, -77], [-34, -66]], '#C0563F', '#7A3A28', 1.6);
-  // 柜台商品：金币、麦穗、花
-  circle(-16, -22, 5, '#F5C542', '#B88A28', 1);
-  circle(0, -24, 5, '#A8D06A', '#6BA838', 1);
-  circle(16, -22, 5, '#FF9EB5', '#C0503A', 1);
+  line(0, A[1] - rh, C[0], C[1], '#7A3A28', 2);
+  // 台面商品：金币 / 麦穗 / 花（落在菱形台面上）
+  circle(-14, 2, 5, '#F5C542', '#B88A28', 1);
+  circle(0, 6, 5, '#A8D06A', '#6BA838', 1);
+  circle(14, 2, 5, '#FF9EB5', '#C0503A', 1);
   ctx.restore();
 }
 
@@ -1001,31 +1026,44 @@ function decoration(cx, gy, variant) {
   flowerBed(cx, gy - 4, 62, 28);
 }
 
-/** v0.54 玩家默认摊位：红白篷 + 木柜台 + 三筐商品 + 「摊」字招牌，与商店推车同一画法 */
+/** v0.85 玩家默认摊位：以住房为基准的斜45°等距柜台（绿白篷 + 菱形台面 + 商品筐 + 「摊」字招牌） */
 function stall(cx, gy) {
   ctx.save(); ctx.translate(cx, gy);
-  ellipse(2, 3, 40, 12, 'rgba(32,51,15,0.22)');
-  rr(-33, -34, 66, 26, 4, '#C9975A', '#7A5230', 2);   // 柜台
-  rr(-29, -70, 5, 38, 2, '#8B5A2B');
-  rr(24, -70, 5, 38, 2, '#8B5A2B');
-  const seg = 11;
-  for (let i = 0; i < 6; i++) {
-    const x0 = -36 + i * seg;
-    poly([[x0, -70], [x0 + seg, -70], [x0 + seg - 3, -56], [x0 - 3, -56]],
-      i % 2 ? '#FFF3DC' : '#4E9E68', '#356B48', 1);
+  const hw = 36, hh = 16, h = 28;
+  ellipse(3, 4, hw * 1.15, hh * 1.1, 'rgba(32,51,15,0.22)');
+  // 柜台：等距菱形台面 + 左右厚度侧面
+  poly([[-hw, 0], [0, hh], [0, hh + h], [-hw, h]], '#A8743C', '#7A5230', 1.6);
+  poly([[0, hh], [hw, 0], [hw, h], [0, hh + h]], '#8E5F30', '#7A5230', 1.6);
+  diamond(0, 0, hw, hh, '#C9975A', '#7A5230', 2);
+  // 支撑柱（等距落点）
+  line(-hw * 0.62, -2, -hw * 0.62, -44, '#8B5A2B', 4);
+  line(hw * 0.62, -2, hw * 0.62, -44, '#8B5A2B', 4);
+  // 双坡条纹篷：绿白，与商店推车同一等距口径
+  const rh = 22;
+  const A = [0, -hh - 44], B = [hw + 4, -44], C = [0, hh - 44], D = [-hw - 4, -44];
+  const seg = 4;
+  for (let i = 0; i < seg; i++) {
+    const t0 = i / seg, t1 = (i + 1) / seg;
+    const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const la0 = lerp(A, D, t0), la1 = lerp(A, D, t1);
+    const lc0 = lerp([0, A[1] - rh], C, t0), lc1 = lerp([0, A[1] - rh], C, t1);
+    poly([la0, la1, lc1, lc0], i % 2 ? '#FFF3DC' : '#4E9E68', '#356B48', 1);
+    const rb0 = lerp(A, B, t1), rb1 = lerp(A, B, t0);
+    const rc0 = lerp([0, A[1] - rh], C, t1), rc1 = lerp([0, A[1] - rh], C, t0);
+    poly([rb0, rb1, rc1, rc0], i % 2 ? '#F3E4C8' : '#3E8E5B', '#356B48', 1);
   }
-  poly([[-40, -70], [0, -84], [40, -70], [34, -68], [0, -79], [-34, -68]], '#3E8E5B', '#2A6240', 1.6);
-  // 商品筐：麦穗 / 鸡蛋 / 面包（与 GOODS 图标语义一致）
-  circle(-18, -22, 7, '#F5C542', '#B88A28', 1.5);
-  circle(0, -24, 7, '#FFF3D6', '#C99A60', 1.5);
-  circle(18, -22, 7, '#D9A05B', '#8B5A2B', 1.5);
-  // 小招牌
-  rr(-14, -96, 28, 16, 4, '#FFF4DC', '#8B5A2B', 1.5);
+  line(0, A[1] - rh, C[0], C[1], '#2A6240', 2);
+  // 商品筐：麦穗 / 鸡蛋 / 面包（落在菱形台面上）
+  circle(-16, 2, 6, '#F5C542', '#B88A28', 1.5);
+  circle(0, 6, 6, '#FFF3D6', '#C99A60', 1.5);
+  circle(16, 2, 6, '#D9A05B', '#8B5A2B', 1.5);
+  // 小招牌（等距顶棚上方）
+  rr(-15, A[1] - rh - 20, 30, 16, 4, '#FFF4DC', '#8B5A2B', 1.5);
   ctx.fillStyle = '#8B5A2B';
   ctx.font = 'bold 12px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('摊', 0, -88);
+  ctx.fillText('摊', 0, A[1] - rh - 12);
   ctx.restore();
 }
 export function drawArtStall(c, cx, baseY) { withArtOrigin(c, () => stall(cx, baseY)); }
@@ -1069,20 +1107,34 @@ export function drawArtFeatureBuilding(c, cx, baseY, def, unlocked, t = 0) {
     ctx.scale(0.5, 0.5);
     const body = unlocked ? def.color : '#A8A197';
     const roof = unlocked ? def.roof : '#8C867B';
-    const line = unlocked ? '#6E4E28' : '#777066';
+    const edge = unlocked ? '#6E4E28' : '#777066';
 
-    // 投影 + 主体 + 屋顶（与既有建筑同一 2.5D 语言）
-    ellipse(0, 3, 46, 13, 'rgba(32,51,15,0.22)');
-    rr(-34, -54, 68, 54, 6, body, line, 2);
-    poly([[-40, -54], [0, -84], [40, -54]], roof, line, 2);
+    // v0.85：以住房为基准的斜45°等距骨架——菱形地台 + 左右明暗两面 + 双坡屋顶。
+    // 与 playerHouse / isoBuilding 完全同一套投影语言，消除功能建筑的正面平视违和。
+    const hw = 38, hh = 16, h = 46, rh = 20;
+    ellipse(4, 6, hw * 1.25, hh * 1.05, 'rgba(32,51,15,0.22)');
+    // 地台（等距菱形 + 厚度侧面）
+    poly([[-hw, 0], [0, hh], [0, hh + 7], [-hw, 7]], '#B49A6C', '#8A7048', 1.5);
+    poly([[0, hh], [hw, 0], [hw, 7], [0, hh + 7]], '#9C8258', '#8A7048', 1.5);
+    diamond(0, 0, hw, hh, '#E8D8B0', edge, 1.5);
+    // 两面墙：左亮右暗（住房同款）
+    poly([[-hw, 0], [0, hh], [0, hh - h], [-hw, -h]], body, edge, 1.8);
+    poly([[0, hh], [hw, 0], [hw, -h], [0, hh - h]], unlocked ? shade(body, -22) : '#9C968C', edge, 1.8);
+    // 双坡屋顶（住房同款四面坡）
+    const A = [0, -hh - h], B = [hw, -h], C = [0, hh - h], D = [-hw, -h];
+    const A2 = [0, -hh - h - rh], C2 = [0, hh - h - rh];
+    poly([A2, D, C, C2], roof, edge, 1.8);
+    poly([A2, B, C, C2], unlocked ? shade(roof, -20) : '#7E7970', edge, 1.8);
+    line(A2[0], A2[1], C2[0], C2[1], edge, 2);
 
-    // 门与窗
-    rr(-12, -32, 24, 32, 3, unlocked ? '#F6E7C8' : '#CEC8BD', line, 1.5);
-    circle(-23, -40, 6, '#BFE6F2', line, 1.5);
-    circle(23, -40, 6, '#BFE6F2', line, 1.5);
+    // 门与窗（贴合左墙等距面）
+    poly([[-hw * 0.62, -h * 0.06], [-hw * 0.16, hh * 0.22], [-hw * 0.16, hh * 0.22 - 26], [-hw * 0.62, -h * 0.06 - 26]],
+      unlocked ? '#F6E7C8' : '#CEC8BD', edge, 1.5);
+    circle(-hw * 0.34, hh * 0.08 - 14, 5, '#BFE6F2', edge, 1.2);
+    circle(hw * 0.42, -h * 0.34, 5, '#BFE6F2', edge, 1.2);
 
     // 招牌：统一图标，玩家一眼识别功能
-    rr(-19, -76, 38, 20, 6, unlocked ? '#FFF8E6' : '#DED8CD', line, 1.5);
+    rr(-19, -76, 38, 20, 6, unlocked ? '#FFF8E6' : '#DED8CD', edge, 1.5);
     ctx.font = 'bold 17px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1093,39 +1145,39 @@ export function drawArtFeatureBuilding(c, cx, baseY, def, unlocked, t = 0) {
     if (def.art === 'cart') {
       circle(-24, -3, 9, '#5B4632', '#2F2519', 2);
       circle(24, -3, 9, '#5B4632', '#2F2519', 2);
-      rr(-30, -50, 60, 9, 3, '#EAD3A8', line, 1.5);
+      rr(-30, -50, 60, 9, 3, '#EAD3A8', edge, 1.5);
     } else if (def.art === 'tent') {
-      rr(-34, -50, 68, 8, 3, '#F3D9B4', line, 1.5);
-      poly([[-30, -50], [-15, -70], [0, -50]], '#E8655B', line, 1);
-      poly([[0, -50], [15, -70], [30, -50]], '#F3D9B4', line, 1);
+      rr(-34, -50, 68, 8, 3, '#F3D9B4', edge, 1.5);
+      poly([[-30, -50], [-15, -70], [0, -50]], '#E8655B', edge, 1);
+      poly([[0, -50], [15, -70], [30, -50]], '#F3D9B4', edge, 1);
     } else if (def.art === 'shelf') {
       for (const sy of [-38, -22, -8]) {
-        rr(-26, sy, 52, 5, 2, '#7C5A38', line, 1);
-        for (const sx of [-18, 0, 18]) circle(sx, sy - 5, 4, unlocked ? '#F0C46A' : '#BCB5A8', line, 1);
+        rr(-26, sy, 52, 5, 2, '#7C5A38', edge, 1);
+        for (const sx of [-18, 0, 18]) circle(sx, sy - 5, 4, unlocked ? '#F0C46A' : '#BCB5A8', edge, 1);
       }
     } else if (def.art === 'desk') {
-      rr(-30, -26, 60, 7, 2, '#8B5A2B', line, 1.5);
-      rr(-8, -40, 17, 13, 2, '#FFFDF4', line, 1);
+      rr(-30, -26, 60, 7, 2, '#8B5A2B', edge, 1.5);
+      rr(-8, -40, 17, 13, 2, '#FFFDF4', edge, 1);
       ctx.font = 'bold 10px sans-serif';
       ctx.fillStyle = '#C0503A';
       ctx.fillText('✓', 0, -33);
     } else if (def.art === 'auction') {
-      rr(-32, -44, 7, 44, 2, '#E8D6A8', line, 1.5);
-      rr(25, -44, 7, 44, 2, '#E8D6A8', line, 1.5);
-      rr(-32, -50, 64, 7, 2, '#B9905C', line, 1.5);
+      rr(-32, -44, 7, 44, 2, '#E8D6A8', edge, 1.5);
+      rr(25, -44, 7, 44, 2, '#E8D6A8', edge, 1.5);
+      rr(-32, -50, 64, 7, 2, '#B9905C', edge, 1.5);
       ctx.font = 'bold 18px sans-serif';
       ctx.fillStyle = '#8B5A2B';
       ctx.fillText('🔨', 0, -20);
     } else if (def.art === 'factory') {
-      rr(12, -86, 14, 34, 2, '#8C8377', line, 1.5);
+      rr(12, -86, 14, 34, 2, '#8C8377', edge, 1.5);
       for (let i = 0; i < 3; i++) {
         const oy = -90 - i * 10 - Math.sin(t * 1.6 + i) * 3;
         circle(19 + Math.sin(t + i) * 3, oy, 5 + i, 'rgba(220,220,214,0.55)');
       }
     } else if (def.art === 'tower') {
-      rr(-16, -104, 32, 52, 4, body, line, 2);
-      poly([[-22, -104], [0, -126], [22, -104]], roof, line, 2);
-      circle(0, -82, 11, '#FFF6DE', line, 1.5);
+      rr(-16, -104, 32, 52, 4, body, edge, 2);
+      poly([[-22, -104], [0, -126], [22, -104]], roof, edge, 2);
+      circle(0, -82, 11, '#FFF6DE', edge, 1.5);
       ctx.strokeStyle = '#8B5A2B';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -1133,20 +1185,20 @@ export function drawArtFeatureBuilding(c, cx, baseY, def, unlocked, t = 0) {
       ctx.moveTo(0, -82); ctx.lineTo(5, -79);
       ctx.stroke();
     } else if (def.art === 'hall') {
-      poly([[-36, -84], [0, -104], [36, -84]], '#E8D6A8', line, 2);
-      rr(-30, -84, 60, 6, 2, '#C9A86A', line, 1.5);
+      poly([[-36, -84], [0, -104], [36, -84]], '#E8D6A8', edge, 2);
+      rr(-30, -84, 60, 6, 2, '#C9A86A', edge, 1.5);
       ctx.font = 'bold 20px sans-serif';
       ctx.fillStyle = '#C98A28';
       ctx.fillText('🏅', 0, -18);
     } else if (def.art === 'library') {
       for (let i = 0; i < 5; i++) {
         rr(-26 + i * 11, -34 - (i % 2) * 5, 9, 22 + (i % 2) * 5, 2,
-          ['#C0503A', '#E0B96A', '#5BA838', '#3E8ECC', '#8B5A2B'][i], line, 1);
+          ['#C0503A', '#E0B96A', '#5BA838', '#3E8ECC', '#8B5A2B'][i], edge, 1);
       }
     } else if (def.art === 'kiosk') {
-      rr(-30, -50, 60, 8, 2, '#8A5223', line, 1.5);
-      rr(-20, -42, 40, 26, 2, '#FFFDF4', line, 1);
-      for (let i = 0; i < 3; i++) rr(-16 + i * 12, -38, 9, 18, 1, '#D9D2C4', line, 1);
+      rr(-30, -50, 60, 8, 2, '#8A5223', edge, 1.5);
+      rr(-20, -42, 40, 26, 2, '#FFFDF4', edge, 1);
+      for (let i = 0; i < 3; i++) rr(-16 + i * 12, -38, 9, 18, 1, '#D9D2C4', edge, 1);
     }
 
     // 解锁态：屋顶运转光点；未解锁态：灰罩 + 锁

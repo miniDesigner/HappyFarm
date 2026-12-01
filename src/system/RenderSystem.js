@@ -751,6 +751,8 @@ class RenderSystem {
       const rect = {
         x: b.cx - b.w / 2, y: b.cy - b.h / 2, w: b.w, h: b.h,
         id: b.id, kind: b.kind, channelId: b.channelId || null, unlocked, reason,
+        // v0.83：面板锁定态所需元数据（建筑名 / 图标 / 解锁等级）
+        name: b.name, icon: b.icon, unlockLevel: b.unlockLevel,
       };
       ui._featureBuildingRects[b.id] = rect;
       queue.push({
@@ -1096,6 +1098,47 @@ class RenderSystem {
    * v0.59：农场邮报——从云端全服摊位随机整理 40 条在售情报。
    * 只展示玩家当前等级可以拥有的道具；每条整行可点，直接前往该玩家农场参观。
    */
+  /**
+   * v0.83：功能建筑未解锁的统一面板态。
+   * 点击未解锁建筑照常打开对应面板，但内容区替换为锁定说明：
+   * 🔒 图标 + 「Lv.N 解锁「建筑名」」+ 当前等级/还差几级 + 门槛原因。
+   * 建筑本体仍保持灰暗+锁标（见 _drawFeatureBuildings），此处只锁面板内容。
+   * 调用方须在注册任何业务热区前调用并 return，确保锁定态下无可用操作。
+   */
+  _drawFeatureLockedPanel(ctx, state, ui, px, py, pw, ph, title) {
+    const colors = getGameConfig().colors;
+    const lock = ui.featureLocked || {};
+    const level = Math.max(1, Number(lock.unlockLevel) || 1);
+    const curLevel = Number(state.player.level) || 1;
+    const reason = lock.reason || '';
+    const cx = px + pw / 2;
+    const boxY = py + 64;
+    const boxH = ph - 96;
+    this._drawModalBg(ctx);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
+    drawText(ctx, title, px + 18, py + 30, {
+      size: 16, color: colors.text, weight: 'bold', align: 'left',
+    });
+    drawText(ctx, '✕', px + pw - 32, py + 30, { size: 16, color: colors.textLight });
+    fillRoundRect(ctx, px + 12, boxY, pw - 24, boxH, 14, '#EFE9DC');
+    strokeRoundRect(ctx, px + 12, boxY, pw - 24, boxH, 14, '#CFC6B4', 1.5);
+    drawText(ctx, lock.icon || '🔒', cx, boxY + 76, { size: 52 });
+    drawText(ctx, `${lock.name || '该功能'} 尚未解锁`, cx, boxY + 126, {
+      size: 16, color: colors.text, weight: 'bold',
+    });
+    fillRoundRect(ctx, cx - 96, boxY + 146, 192, 42, 12, '#7A6A50');
+    drawText(ctx, `🔒 Lv.${level} 解锁`, cx, boxY + 167, {
+      size: 15, color: '#FFFFFF', weight: 'bold',
+    });
+    drawText(ctx, `当前 Lv.${curLevel} · 还差 ${Math.max(0, level - curLevel)} 级`,
+      cx, boxY + 214, { size: 12, color: colors.textLight });
+    if (reason && !/^\d+\s*级$/.test(reason)) {
+      drawText(ctx, reason, cx, boxY + 240, { size: 11, color: '#A06030' });
+    }
+    drawText(ctx, '提升角色等级后，点击场景中的对应建筑即可进入',
+      cx, boxY + boxH - 26, { size: 10, color: colors.textLight });
+  }
+
   _drawNewspaperPanel(ctx, state, ui) {
     const colors = getGameConfig().colors;
     const view = state.getNewspaperView();
@@ -1105,6 +1148,10 @@ class RenderSystem {
     ui._newspaperRects = {};
     ui._newspaperPagePrevRect = null;
     ui._newspaperPageNextRect = null;
+    if (ui.featureLocked) {
+      this._drawFeatureLockedPanel(ctx, state, ui, px, py, pw, ph, '🗞️ 农场邮报');
+      return;
+    }
     this._drawModalBg(ctx);
     fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '🗞️ 农场邮报', px + pw / 2 - 16, py + 30, {
@@ -2354,6 +2401,10 @@ class RenderSystem {
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
     ui._modalClose = { x: px + pw - 54, y: py + 10, w: 44, h: 44 };
     ui._businessRects = {};
+    if (ui.featureLocked) {
+      this._drawFeatureLockedPanel(ctx, state, ui, px, py, pw, ph, '🏆 农场经营');
+      return;
+    }
     this._drawModalBg(ctx);
     fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '🏆 农场经营', px + 18, py + 30, { size: 17, color: colors.text, weight: 'bold', align: 'left' });
@@ -2535,6 +2586,10 @@ class RenderSystem {
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
     ui._modalClose = { x: px + pw - 54, y: py + 10, w: 44, h: 44 };
     ui._businessSellRects = {};
+    if (ui.featureLocked) {
+      this._drawFeatureLockedPanel(ctx, state, ui, px, py, pw, ph, `💰 ${channel?.name || '出售'} · 选道具`);
+      return;
+    }
     this._drawModalBg(ctx);
     fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, `💰 ${channel?.name || '出售'} · 选道具`, px + 18, py + 30, {
