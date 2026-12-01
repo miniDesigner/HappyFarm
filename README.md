@@ -27,6 +27,7 @@
 - [全场景美术表现图 v2（2000×1200 等距大世界 · 中心玩家主屋 + 红叶林/筒仓/围栏牧场 · [PNG](docs/art/scene/欢乐农场-全场景美术表现图.png) / [可编辑 HTML](docs/art/scene/欢乐农场-全场景美术表现图.html)）](docs/art/scene/欢乐农场-全场景美术表现图.png)
 
 审查与历史报告（`docs/archive/`）：
+- [包体超限处理报告（2026-12-01，v0.81；根因是本地产物被打包，修复 packOptions.ignore 后 327.86MB → 0.59MB，无需代码分包）](docs/archive/包体超限处理报告_2026-12-01.md)
 - [数值设计全量内容落地报告（2026-12-01，v0.80；120 订单 / 5 动物 / 8 渠道 / 繁华度 / 120 成就 / 图鉴 / 自动化，全量 420/420）](docs/archive/数值设计全量内容落地报告_2026-12-01.md)
 - [云函数骨架落地报告（2026-12-01，v0.79；hfSocial/hfAnalytics 骨架 + cloudfunctionRoot + 埋点 init 修复，全量 411/411）](docs/archive/云函数骨架落地报告_2026-12-01.md)
 - [P0 内容落地与 P1 微信统计对接报告（2026-11-30，v0.78；加工链/清障工具/仓储升级 + 云诊断与后台埋点，全量 404/404）](docs/archive/P0内容落地与P1微信统计对接报告_2026-11-30.md)
@@ -211,6 +212,8 @@ preview/             浏览器预览环境
 tests/               自动化测试（交互流程/2.5D几何/存档/逻辑）
 ```
 
+> **包体与打包配置**（v0.81）：`project.config.json → packOptions.ignore` 已忽略 `tests` / `docs` / `preview` / `.backup` / `.playwright-cli` / `.workbuddy` / `.git` / `config` 等本地产物与 `project.private.config.json` / `snap_scene.yaml` / `README.md` / `overview.md`。**新增本地目录时请同步加入 ignore——`.gitignore` 不影响微信打包**。当前主包约 620 KB，远低于 4 MB 上限；美术全部为 Canvas 程序化绘制，无大资源，暂不需要代码分包。详见[包体超限处理报告](docs/archive/包体超限处理报告_2026-12-01.md)。
+>
 > **待办（阶段四/五/六）**：微信账号注册完成后，建 5 个云数据集合并部署 `hfSocial` / `hfAnalytics`，填 `configs.js:329-331` 的环境 ID 与开关；再做小范围内容测试、商业化SDK、美术资源替换（当前为 Canvas 程序化绘制的占位美术）。
 >
 > **云接入检查**：在真机调用 `FriendService.getCloudStatus()` 与 `Analytics.getStatus()`，可一眼看出配置开关、环境 ID、wx API 与初始化状态；未配置时游戏自动走本地摩若/邮报兜底与本地统计队列，不阻塞任何玩法。

@@ -42,6 +42,42 @@
       {
         "value": "preview-server.py",
         "type": "file"
+      },
+      {
+        "value": ".backup",
+        "type": "folder"
+      },
+      {
+        "value": ".playwright-cli",
+        "type": "folder"
+      },
+      {
+        "value": ".workbuddy",
+        "type": "folder"
+      },
+      {
+        "value": ".git",
+        "type": "folder"
+      },
+      {
+        "value": "config",
+        "type": "folder"
+      },
+      {
+        "value": "project.private.config.json",
+        "type": "file"
+      },
+      {
+        "value": "snap_scene.yaml",
+        "type": "file"
+      },
+      {
+        "value": "README.md",
+        "type": "file"
+      },
+      {
+        "value": "overview.md",
+        "type": "file"
       }
     ],
     "include": []
