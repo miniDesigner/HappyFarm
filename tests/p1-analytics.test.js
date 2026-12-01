@@ -50,7 +50,8 @@ test('P1：默认浏览器环境为 local 模式，只入队不联网', () => {
 
 test('P1：事件白名单固定，未登记事件不产生任何副作用', () => {
   Analytics.reset();
-  assert.equal(ANALYTICS_EVENTS.length, 9);
+  // v0.80：新增渠道出售/成就/图鉴/自动化四类经营埋点
+  assert.equal(ANALYTICS_EVENTS.length, 13);
   assert.equal(Analytics.track('unknown_event', {}), false);
   assert.equal(Analytics.track('orderComplete', {}), false);
   assert.equal(Analytics.drain().length, 0);

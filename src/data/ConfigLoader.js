@@ -13,6 +13,22 @@ import {
 import {
   OBSTACLE_KINDS, CLEAR_TOOLS, LONG_TERM_OBSTACLES, getObstacleStats, getStorageUpgrades,
 } from './expansion.js';
+import {
+  SALE_CHANNELS, PROSPERITY_CONFIG, AUTOMATION_LEVELS, ACHIEVEMENTS, ACHIEVEMENT_CATEGORIES,
+  CODEX_GROUPS, PROCESS_CHAINS,
+} from './longterm.js';
+
+/** v0.80：长线经营内容访问器（渠道/繁华/自动化/成就/图鉴） */
+export function getSaleChannels() { return SALE_CHANNELS; }
+export function getSaleChannel(id) { return SALE_CHANNELS.find(c => c.id === id) || null; }
+export function getProsperityConfig() { return PROSPERITY_CONFIG; }
+export function getAutomationLevels() { return AUTOMATION_LEVELS; }
+export function getAutomationLevel(id) { return AUTOMATION_LEVELS.find(a => a.id === id) || null; }
+export function getAchievements() { return ACHIEVEMENTS; }
+export function getAchievement(id) { return ACHIEVEMENTS.find(a => a.id === id) || null; }
+export function getAchievementCategories() { return ACHIEVEMENT_CATEGORIES; }
+export function getCodexGroups() { return CODEX_GROUPS; }
+export function getProcessChains() { return PROCESS_CHAINS; }
 
 /** v0.78 P0-B：长线清障配置（110 障碍 / 5 工具） */
 export function getExpansionConfig() {
@@ -273,4 +289,6 @@ export default {
   getBuildingCategories, getBuildingCategory, getShopItems, getShopItem, getPlacementConfig,
   getOrders, getLevels, calcLevel, getUnlocks, getUnlockLevel, isUnlocked, getUnlockName, getUnlocksAtLevel,
   getAnimals, getAnimal,
+  getSaleChannels, getSaleChannel, getProsperityConfig, getAutomationLevels, getAutomationLevel,
+  getAchievements, getAchievement, getAchievementCategories, getCodexGroups, getProcessChains,
 };

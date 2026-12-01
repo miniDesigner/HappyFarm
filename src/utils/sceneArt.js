@@ -964,6 +964,40 @@ function plotPatch(cx, gy) {
 function decoration(cx, gy, variant) {
   if (variant === 'tree') { tree(cx, gy, 0.9, null); return; }
   if (variant === 'bush') { bush(cx, gy, 1.1); return; }
+  if (variant === 'fountain') {
+    ellipse(cx, gy + 2, 34, 10, 'rgba(32,51,15,0.20)');
+    circle(cx, gy - 8, 24, '#B8D8E8', '#6E9CB4', 2);
+    circle(cx, gy - 10, 17, '#8FD3F0', '#5A9FC0', 1.5);
+    circle(cx, gy - 24, 7, '#CDEBF7', '#6E9CB4', 1.5);
+    ctx.fillStyle = '#EAF7FF';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('💧', cx, gy - 26);
+    return;
+  }
+  if (variant === 'statue') {
+    ellipse(cx, gy + 2, 26, 8, 'rgba(32,51,15,0.20)');
+    rr(cx - 16, gy - 12, 32, 12, 3, '#D8D2C4', '#9C8E78', 2);
+    rr(cx - 6, gy - 48, 12, 36, 4, '#E8E2D4', '#9C8E78', 2);
+    circle(cx, gy - 54, 11, '#F0EAD8', '#9C8E78', 2);
+    ctx.fillStyle = '#8B5A2B';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🏅', cx, gy - 54);
+    return;
+  }
+  if (variant === 'landmark') {
+    ellipse(cx, gy + 3, 42, 12, 'rgba(32,51,15,0.22)');
+    rr(cx - 30, gy - 70, 60, 70, 4, '#E8D6A8', '#A88A52', 2.5);
+    poly([[cx - 38, gy - 70], [cx, gy - 104], [cx + 38, gy - 70]], '#B85C48', '#7C3C30', 2);
+    rr(cx - 8, gy - 48, 16, 48, 2, '#8B5A2B', '#5E3C1E', 2);
+    circle(cx, gy - 82, 9, '#FFD86A', '#B88A28', 2);
+    ctx.fillStyle = '#8B5A2B';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('★', cx, gy - 82);
+    return;
+  }
   flowerBed(cx, gy - 4, 62, 28);
 }
 
@@ -1013,5 +1047,7 @@ export function drawArtShopItem(c, shopId, cx, baseY) {
   else if (item.art === 'workshop') drawArtWorkshop(c, cx, baseY);
   else if (item.art === 'feedmill') drawArtFeedMill(c, cx, baseY);
   else if (item.art === 'livestock') drawArtLiveStock(c, cx, baseY);
-  else if (['flowerbed', 'tree', 'bush'].includes(item.art)) drawArtDecoration(c, cx, baseY, item.art);
+  else if (['flowerbed', 'tree', 'bush', 'fountain', 'statue', 'landmark'].includes(item.art)) {
+    drawArtDecoration(c, cx, baseY, item.art);
+  }
 }

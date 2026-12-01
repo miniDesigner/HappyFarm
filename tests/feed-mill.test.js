@@ -83,7 +83,9 @@ test('v0.61 配置：基础/混合饲料已移除，改为鸡/牛/羊三种专�
   assert.equal(item?.effect, 'feedmill');
   assert.equal(item?.art, 'feedmill');
   const recipes = getFeedRecipes();
-  assert.deepEqual(Object.keys(recipes).sort(), ['chickenFeed', 'cowFeed', 'sheepFeed']);
+  // v0.80：蜜蜂/蚕专属饲料接入同一套饲料厂队列，动物专属规则不变
+  assert.deepEqual(Object.keys(recipes).sort(),
+    ['beeFeed', 'chickenFeed', 'cowFeed', 'sheepFeed', 'silkwormFeed']);
   assert.equal(getFeedRecipe('feed'), null, '基础饲料已移除');
   assert.equal(getFeedRecipe('mixedFeed'), null, '混合饲料已移除');
   assert.equal(getFeedRecipe('cornFeed'), null, '旧玉米鸡饲料 id 已并入 chickenFeed');

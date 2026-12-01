@@ -28,6 +28,8 @@ class SaveSystem {
       demo: state.getDemoSaveData ? state.getDemoSaveData() : null,
       // v0.54：好友/摊位状态（旧档无此字段时 GameState 用默认值补齐）
       social: state.getSocialSaveData ? state.getSocialSaveData() : null,
+      // v0.80：长线经营（渠道限额/成就/图鉴/自动化）随档持久化；旧档缺字段由 GameState 补默认
+      business: state.getBusinessSaveData ? state.getBusinessSaveData() : null,
     };
     const data = JSON.stringify(payload);
     if (typeof wx !== 'undefined' && wx.setStorageSync) {

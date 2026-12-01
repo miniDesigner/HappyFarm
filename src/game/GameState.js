@@ -22,6 +22,8 @@ import {
   getSocialConfig, getStallSlotConfig, getStallItemConfig, getNewspaperConfig, getGoodUnlockLevel,
   isUnlocked, getUnlockLevel, getUnlocksAtLevel,
   getLongTermObstacles, getObstacleKind, getStorageUpgrades,
+  getSaleChannels, getSaleChannel, getProsperityConfig, getAutomationLevels, getAutomationLevel,
+  getAchievements, getAchievement, getCodexGroups, getProcessChains,
 } from '../data/ConfigLoader.js';
 
 class GameState {
@@ -64,6 +66,47 @@ class GameState {
     // v0.54：社交状态（好友列表 / 访问快照 / 摊位库存 / 每日限购）
     // 云端不可用时只保留系统好友摩若；所有字段均随存档持久化，旧档缺字段自动补默认。
     this.social = this._newSocialState();
+    // v0.80：长线经营系统（出售渠道/繁华度/成就/图鉴/自动化），与社交状态彼此独立
+    this.business = this._newBusinessState();
+  }
+
+  /** v0.80：新建长线经营状态；旧档缺字段时全部按此补齐 */
+  _newBusinessState() {
+    return {
+      stats: {},          // 累计统计键 → 次数（成就进度源）
+      discovered: {},     // 图鉴发现记录 { goodId|shopId: true }
+      achievements: {},   // 成就领取记录 { achievementId: { claimed: true, at: ts } }
+      automation: {},     // 自动化已购等级 { automationId: 1 }
+      codexClaimed: {},   // 图鉴组奖励领取记录
+      daily: { date: '', counts: {}, earned: 0 },
+      weekly: { key: '', counts: {}, earned: 0 },
+    };
+  }
+
+  /**
+   * v0.80：本地日/周窗口键。周以周一为起点，按设备时区，与社交的 dailyDate 同口径。
+   */
+  _periodKeys() {
+    const d = new Date();
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+    const key = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+    return { date, key };
+  }
+
+  /** 跨日/跨周重置出售次数与收入统计（不改变累计 stats） */
+  _ensureBusinessPeriods() {
+    const { date, key } = this._periodKeys();
+    const b = this.business || (this.business = this._newBusinessState());
+    if (!b.daily || b.daily.date !== date) b.daily = { date, counts: {}, earned: 0 };
+    if (!b.weekly || b.weekly.key !== key) b.weekly = { key, counts: {}, earned: 0 };
+  }
+
+  /** 累计统计投递（成就与渠道限额共用），不触发重绘通知 */
+  bumpStat(stat, amount = 1) {
+    if (!stat) return;
+    const b = this.business || (this.business = this._newBusinessState());
+    b.stats[stat] = Math.max(0, (Number(b.stats[stat]) || 0) + Math.max(0, Number(amount) || 0));
   }
 
   /** 新建社交状态：摩若永远在列表首位 */
@@ -437,6 +480,21 @@ class GameState {
       };
       this._checkSocialDaily();
     }
+    // v0.80：恢复长线经营状态；旧档缺字段时用默认值补齐，统计键保持原值不重算
+    if (save && save.business && typeof save.business === 'object') {
+      const def = this._newBusinessState();
+      const b = save.business;
+      this.business = {
+        stats: { ...(b.stats || {}) },
+        discovered: { ...(b.discovered || {}) },
+        achievements: { ...(b.achievements || {}) },
+        automation: { ...(b.automation || {}) },
+        codexClaimed: { ...(b.codexClaimed || {}) },
+        daily: b.daily || def.daily,
+        weekly: b.weekly || def.weekly,
+      };
+    }
+    this._ensureBusinessPeriods();
     // v0.69：Demo 鸡蛋订单交付前旧档多订单收敛为唯一 o0；交付后沿用常规补单口径
     if (this.isDemoOrderLocked()) this._refreshOrders();
     else if (this.player.activeOrders.length === 0 && !this.orderRefreshAt) this._refreshOrders();
@@ -815,7 +873,8 @@ class GameState {
         }
         else if (item.effect === 'workshop' && this._hasPlacedEffect('workshop')) reason = '已建成';
         else if (item.effect === 'feedmill' && this._hasPlacedEffect('feedmill')) reason = '已建成';
-        else if (item.effect === 'shelter' && !this._freeShelterSlot()) reason = '没有空余栏位';
+        else if (item.effect === 'shelter' && !this._freeShelterSlot()
+          && !['apiary', 'silkwormHouse'].includes(item.id)) reason = '没有空余栏位';
         else if (item.effect === 'animal') {
           const targets = this._animalTargets(item.animalId);
           reason = targets.length === 0 ? '需先建造对应养殖建筑'
@@ -974,7 +1033,13 @@ class GameState {
     } else if (item.effect === 'shelter') {
       // v0.21：养殖建筑落地只申请栏位，不自带动物；动物需从「动物」分页另购并拖入。
       if (shopId === 'chicken') this._bumpDemo('builtCoop'); // v0.53：STEP5 鸡舍落成
-      const slot = this._freeShelterSlot();
+      let slot = this._freeShelterSlot();
+      // v0.80：蜜蜂/蚕是长线新增养殖链。初始 3 个栏位留给鸡/牛/羊，新建筑按需申请新栏位，
+      // 不改变既有 3 槽旧档的栏位语义，也不影响「普通栏位已满」的灰显口径。
+      if (!slot && ['apiary', 'silkwormHouse'].includes(shopId)) {
+        slot = new AnimalHabitat(this.habitats.length);
+        this.habitats.push(slot);
+      }
       if (!slot) {
         this.player.gold += item.cost; // 兜底回滚：栏位在校验后异常变化
         return { ok: false, msg: '没有空余动物栏位' };
@@ -983,6 +1048,7 @@ class GameState {
       placed.animalId = null;
     }
     this.placedBuildings.push(placed);
+    this.discoverGood(shopId);
     this._notify();
     return { ok: true, msg: `${item.name}已放置`, uid };
   }
@@ -1309,6 +1375,7 @@ class GameState {
     if (crit) amount *= 2;
     const stored = this.player.addGood(crop.id, amount);
     this.player.addExp(crop.exp);
+    this.discoverGood(crop.id);
     tile.clear();
     this._bumpDemo('harvested');
     if (crop.id === 'wheat') this._bumpDemo('harvestedWheat');
@@ -1420,6 +1487,8 @@ class GameState {
       this.player.removeGood(good, need);
     }
     this.workshop.start(recipe, this.now());
+    this.bumpStat('craftCount', 1);
+    this.bumpStat(`craft:${recipeId}`, 1);
     this._notify();
     trackEvent('craft_start', { recipe: recipeId });
     return { ok: true, msg: `开始制作${recipe.name}` };
@@ -1435,6 +1504,7 @@ class GameState {
     if (!result) return { ok: false, msg: '还没有成品' };
     const stored = this.player.addGood(result.good, result.amount);
     this.player.addExp(getRecipe(result.good)?.exp || 0);
+    this.discoverGood(result.good);
     trackEvent('craft_collect', { recipe: result.good, amount: result.amount });
     this._bumpDemo('processed');
     this._notify();
@@ -1548,6 +1618,7 @@ class GameState {
       ? this.feedMill.collectAt(index, this.now()) : this.feedMill.collect(this.now());
     const stored = this.player.addGood(result.good, result.amount);
     this.player.addExp(exp);
+    this.discoverGood(result.good);
     if (isChickenFeed) this._bumpDemo('processedCornFeed');
     this._notify();
     const name = getGood(result.good)?.name || '饲料';
@@ -1625,6 +1696,7 @@ class GameState {
     if (!animal) return { ok: false, msg: '未知动物' };
     const stored = this.player.addGood(animal.product, animal.yield);
     this.player.addExp(animal.exp);
+    this.discoverGood(animal.product);
     h.collectAnimal(uid, this.now());
     this._bumpDemo('collectedAnimal'); // v0.53：STEP5 收取产物
     this._notify();
@@ -1687,6 +1759,237 @@ class GameState {
         shelterFor: building ? (getShopItem(building.shopId)?.shelterFor || null) : null,
       };
     });
+  }
+
+  /* ==================== v0.80 长线经营：8 渠道 / 繁华度 / 成就 / 图鉴 / 自动化 ==================== */
+
+  /** 图鉴发现：首次获得某道具/建筑时登记，并同步链/组完成统计 */
+  discoverGood(id) {
+    if (!id) return false;
+    const b = this.business || (this.business = this._newBusinessState());
+    if (b.discovered[id]) return false;
+    b.discovered[id] = true;
+    const groups = getCodexGroups();
+    for (const g of groups) {
+      if (!g.items.includes(id)) continue;
+      if (g.items.every(item => b.discovered[item])) this.bumpStat(`codexGroup:${g.id}`, 1);
+    }
+    for (const chain of getProcessChains()) {
+      if (!chain.outputs.includes(id)) continue;
+      if (chain.outputs.every(item => b.discovered[item])) this.bumpStat(`codexChain:${chain.id}`, 1);
+    }
+    this.bumpStat(`codex:${id}`, 1);
+    return true;
+  }
+
+  /** 某道具/建筑是否已发现（图鉴 UI 用） */
+  isDiscovered(id) {
+    return !!(this.business?.discovered?.[id]);
+  }
+
+  /** 统计当前值：普通累计键直接读，繁华/建筑/图鉴等派生键实时计算 */
+  _statValue(stat) {
+    const b = this.business || (this.business = this._newBusinessState());
+    if (Number.isFinite(Number(b.stats[stat]))) return Number(b.stats[stat]) || 0;
+    const p = this.getProsperityView();
+    switch (stat) {
+      case 'prosperity': return p.total;
+      case 'buildingCount': return p.buildings;
+      case 'decorationCount': return p.decorations;
+      case 'facilityCount': return p.facilities;
+      case 'automationTotal': return p.automation;
+      case 'tileCount': return this.tiles.length;
+      case 'storageLevel': return this.getStorageLevel('granary');
+      case 'goldEarned': return Number(b.stats.goldEarned) || 0;
+      default:
+        if (stat.startsWith('codexGroup:')) return b.discovered && this.getCodexViews()
+          .find(g => g.id === stat.slice(11))?.complete ? 1 : 0;
+        return Number(b.stats[stat]) || 0;
+    }
+  }
+
+  /**
+   * v0.72 §6.2：繁华度 = 建筑×2 + 装饰×1 + 运转设施×3 + 自动化×5 + 渠道×4。
+   * 计数只从「已落地建筑 / 已购自动化 / 等级与建筑双门槛的渠道」派生，不写第二份进度。
+   */
+  getProsperityView() {
+    const w = getProsperityConfig().weights;
+    const tierList = getProsperityConfig().tiers;
+    const buildings = this.placedBuildings.filter(b => getShopItem(b.shopId)?.effect !== 'animal');
+    const decorations = buildings.filter(b => getShopItem(b.shopId)?.category === 'decoration').length;
+    const facilities = buildings.filter(b => {
+      const item = getShopItem(b.shopId);
+      return item?.category === 'production' && item.effect !== 'expand';
+    }).length;
+    const automation = Object.values(this.business?.automation || {}).filter(v => v > 0).length;
+    const channelViews = this.getBusinessViews();
+    const channels = channelViews.filter(v => v.unlocked).length;
+    const parts = [
+      { id: 'building', name: '建筑', count: buildings.length, each: w.building, score: buildings.length * w.building },
+      { id: 'decoration', name: '装饰', count: decorations, each: w.decoration, score: decorations * w.decoration },
+      { id: 'facility', name: '运转设施', count: facilities, each: w.facility, score: facilities * w.facility },
+      { id: 'automation', name: '自动化', count: automation, each: w.automation, score: automation * w.automation },
+      { id: 'channel', name: '出售渠道', count: channels, each: w.channel, score: channels * w.channel },
+    ];
+    const total = parts.reduce((s, p) => s + p.score, 0);
+    let tier = tierList[0];
+    for (const t of tierList) if (total >= t.min) tier = t;
+    return { total, tier: tier.title, color: tier.color, next: tierList[tierList.indexOf(tier) + 1] || null,
+      buildings: buildings.length, decorations, facilities, automation, channels, parts };
+  }
+
+  /** 出售渠道视图（等级/建筑/限额三态灰显的唯一口径） */
+  getBusinessViews() {
+    this._ensureBusinessPeriods();
+    const lv = this.player.level;
+    const b = this.business;
+    return getSaleChannels().map(c => {
+      const period = c.limitPeriod === 'week' ? b.weekly : b.daily;
+      const used = Number(period.counts[c.id]) || 0;
+      let reason = '';
+      if (lv < c.unlockLevel) reason = `需 ${c.unlockLevel} 级`;
+      else if (c.requiresBuilding && !this.placedBuildings.some(b => b.shopId === c.requiresBuilding)) {
+        reason = `需建造${getShopItem(c.requiresBuilding)?.name || c.requiresBuilding}`;
+      } else if (used >= c.limit) reason = c.limitPeriod === 'week' ? '本周次数已用完' : '今日次数已用完';
+      return { ...c, used, remaining: Math.max(0, c.limit - used), unlocked: lv >= c.unlockLevel,
+        available: !reason, reason };
+    });
+  }
+
+  /** 指定出售渠道配置（UI 与逻辑共用） */
+  getSaleChannel(id) { return getSaleChannel(id); }
+
+  /** 顶级品集合（拍卖/产业园渠道的品级门槛） */
+  _topGoods() {
+    return new Set(getProcessChains().map(c => c.top));
+  }
+
+  /**
+   * 通过渠道出售道具：扣库存 → 按固定参考价×渠道倍率结算 → 记限额与成就统计。
+   * 商店价格恒定的铁律不受影响：这里只改变「卖出价」，不改动任何购买价。
+   */
+  sellToChannel(channelId, goodId, qty) {
+    const view = this.getBusinessViews().find(v => v.id === channelId);
+    if (!view) return { ok: false, msg: '出售渠道不存在' };
+    if (!view.available) return { ok: false, msg: view.reason || '渠道暂不可用' };
+    const amount = Math.floor(Number(qty));
+    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, msg: '数量无效' };
+    const meta = getGood(goodId);
+    if (!meta) return { ok: false, msg: '道具不存在' };
+    if (view.minTier === 'top' && !this._topGoods().has(goodId)) {
+      return { ok: false, msg: '该渠道只收顶级加工品' };
+    }
+    if (this.player.getGood(goodId) < amount) return { ok: false, msg: '库存不足' };
+    const gold = Math.max(1, Math.round((meta.sellPrice || 1) * view.mul * amount));
+    this.player.removeGood(goodId, amount);
+    this.player.gold += gold;
+    const period = view.limitPeriod === 'week' ? this.business.weekly : this.business.daily;
+    period.counts[channelId] = (Number(period.counts[channelId]) || 0) + 1;
+    period.earned = (Number(period.earned) || 0) + gold;
+    this.bumpStat(`channel:${channelId}`, 1);
+    this.bumpStat('channelCount', 1);
+    this.bumpStat('goldEarned', gold);
+    this.discoverGood(goodId);
+    trackEvent('channel_sell', { channel: channelId, good: goodId, qty: amount, gold });
+    this._notify();
+    return { ok: true, msg: `${view.name}售出${meta.name}×${amount} · +${gold}金币`, gold };
+  }
+
+  /** 成就视图：120 条全量输出，进度由统计键派生，领取态随存档持久化 */
+  getAchievementViews(filter = null) {
+    return getAchievements()
+      .filter(a => !filter || a.category === filter)
+      .map(a => {
+        const progress = Math.min(a.target, this._statValue(a.stat));
+        const claimed = !!(this.business?.achievements?.[a.id]?.claimed);
+        return { ...a, progress, claimed, claimable: !claimed && progress >= a.target };
+      });
+  }
+
+  /** 领取成就奖励（每成就仅一次） */
+  claimAchievement(id) {
+    const a = getAchievement(id);
+    if (!a) return { ok: false, msg: '成就不存在' };
+    const view = this.getAchievementViews().find(v => v.id === id);
+    if (view.claimed) return { ok: false, msg: '该成就已领取' };
+    if (!view.claimable) return { ok: false, msg: `进度 ${view.progress}/${a.target}，尚未达成` };
+    this.business.achievements[id] = { claimed: true, at: Math.floor(Date.now() / 1000) };
+    this.player.gold += a.reward.gold || 0;
+    if (a.reward.exp) this.player.addExp(a.reward.exp);
+    this.player.diamonds += a.reward.diamonds || 0;
+    trackEvent('achievement_claim', { achievement: id, category: a.category });
+    this._notify();
+    return { ok: true, msg: `成就「${a.name}」达成 · +${a.reward.gold}金币 +${a.reward.exp}经验${a.reward.diamonds ? ` +${a.reward.diamonds}钻石` : ''}` };
+  }
+
+  /** 图鉴视图：4 组 76 条，发现态由 business.discovered 派生 */
+  getCodexViews() {
+    const b = this.business || (this.business = this._newBusinessState());
+    return getCodexGroups().map(g => {
+      const items = g.items.map(id => ({
+        id, discovered: !!b.discovered[id],
+        name: getGood(id)?.name || getShopItem(id)?.name || id,
+        icon: getGood(id)?.icon || getShopItem(id)?.icon || '❔',
+      }));
+      const complete = items.every(i => i.discovered);
+      return { ...g, items, found: items.filter(i => i.discovered).length, complete,
+        claimed: !!(b.codexClaimed?.[g.id]) };
+    });
+  }
+
+  /** 领取整组图鉴奖励（每组仅一次） */
+  claimCodexGroup(id) {
+    const b = this.business || (this.business = this._newBusinessState());
+    const g = this.getCodexViews().find(x => x.id === id);
+    if (!g) return { ok: false, msg: '图鉴不存在' };
+    if (!g.complete) return { ok: false, msg: `还需发现 ${g.items.length - g.found} 件道具` };
+    if (b.codexClaimed?.[id]) return { ok: false, msg: '该图鉴奖励已领取' };
+    b.codexClaimed[id] = true;
+    this.player.gold += g.rewardGold || 0;
+    trackEvent('codex_claim', { group: id });
+    this._notify();
+    return { ok: true, msg: `${g.name}集齐 · +${g.rewardGold}金币` };
+  }
+
+  /** 自动化视图 */
+  getAutomationViews() {
+    const lv = this.player.level;
+    const owned = this.business?.automation || {};
+    return getAutomationLevels().map(a => ({
+      ...a, owned: !!owned[a.id], progress: owned[a.id] ? 1 : 0,
+      reason: owned[a.id] ? '已启用' : (lv < a.unlockLevel ? `需 ${a.unlockLevel} 级` : ''),
+    }));
+  }
+
+  /** 购买自动化（一次买断，计入繁华度与统计） */
+  upgradeAutomation(id) {
+    const a = getAutomationLevel(id);
+    if (!a) return { ok: false, msg: '自动化不存在' };
+    const view = this.getAutomationViews().find(v => v.id === id);
+    if (view.owned) return { ok: false, msg: '已启用' };
+    if (this.player.level < a.unlockLevel) return { ok: false, msg: `需 ${a.unlockLevel} 级` };
+    if (this.player.gold < a.gold) return { ok: false, msg: `需要 ${a.gold} 金币` };
+    this.player.gold -= a.gold;
+    this.business.automation[id] = 1;
+    this.bumpStat('automationTotal', 1);
+    if (a.exp) this.player.addExp(a.exp);
+    trackEvent('automation_upgrade', { automation: id });
+    this._notify();
+    return { ok: true, msg: `${a.name}已启用 · 繁华度 +5` };
+  }
+
+  /** 供 SaveSystem 组装存档 */
+  getBusinessSaveData() {
+    const b = this.business || (this.business = this._newBusinessState());
+    return {
+      stats: { ...b.stats },
+      discovered: { ...b.discovered },
+      achievements: { ...b.achievements },
+      automation: { ...b.automation },
+      codexClaimed: { ...b.codexClaimed },
+      daily: { ...b.daily },
+      weekly: { ...b.weekly },
+    };
   }
 
   /**
@@ -1818,6 +2121,8 @@ class GameState {
     }
     this.player.gold += order.rewardGold;
     this.player.addExp(order.rewardExp);
+    this.bumpStat('orderCount', 1);
+    this.bumpStat('goldEarned', order.rewardGold);
     trackEvent('order_complete', { order: orderId, gold: order.rewardGold, exp: order.rewardExp });
     // v0.78 P0-B：高级订单发放工具/材料奖励（v0.75 §4.3 工具经济的主要投放口）。
     // 工具/材料不可生产，这是它们进入经济系统的核心通道；满仓溢出按 addGood 返回值提示。
@@ -1825,6 +2130,7 @@ class GameState {
     const overflow = [];
     for (const [good, qty] of Object.entries(rewardGoods)) {
       const stored = this.player.addGood(good, qty);
+      this.discoverGood(good);
       if (stored < qty) overflow.push({ good, lost: qty - stored });
     }
     // 道具消耗与金币收益的唯一 Demo 出口：交付订单（任务/好友交易为长线途径）
@@ -1958,6 +2264,7 @@ class GameState {
     for (const g of (farm.stall || [])) {
       if (stock[g.goodId] == null) stock[g.goodId] = Number(g.stock) || 0;
     }
+    this.bumpStat('visitCount', 1);
     this.social.visiting = {
       friendId,
       name: friend.name, avatar: friend.avatar, level: friend.level, title: friend.title,
@@ -2024,6 +2331,8 @@ class GameState {
     if (res && res.ok === false) return { ok: false, msg: res.msg || '购买失败' };
     this.player.gold -= cost;
     const added = this.player.addGood(goodId, count);
+    this.discoverGood(goodId);
+    this.bumpStat('friendPurchase', 1);
     if (added < count) {
       this.player.gold += price * (count - added); // 兜底：按未入库部分退金币
       return { ok: false, msg: '仓储空间不足，购买已取消' };
@@ -2177,6 +2486,7 @@ class GameState {
     const income = Math.round(unit * soldCount);
     slot.qty -= soldCount;
     slot.sold = (Number(slot.sold) || 0) + soldCount;
+    this.bumpStat('stallSale', 1);
     if (slot.qty <= 0) { slot.goodId = null; slot.qty = 0; slot.price = 0; }
     this.player.gold += income;
     this._notify();
@@ -2185,6 +2495,7 @@ class GameState {
 
   /** 邀请好友：云端生成邀请码，本地给演示码（不依赖后端也能提示玩家） */
   async inviteFriend() {
+    this.bumpStat('inviteCount', 1);
     const res = await FriendService.sendInvite();
     return { ok: true, msg: res.inviteCode ? `邀请码 ${res.inviteCode} · 分享给好友` : '邀请已发送' };
   }
@@ -2221,6 +2532,7 @@ class GameState {
   async refreshNewspaper() {
     const cfg = getNewspaperConfig();
     const data = await FriendService.getNewspaper(this.player.level, cfg.count);
+    this.bumpStat('newspaperCount', 1);
     trackEvent('newspaper_open', { source: data.source || 'local', count: (data.listings || []).length });
     this.social.newspaper = {
       listings: data.listings,

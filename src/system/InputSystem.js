@@ -972,6 +972,58 @@ class InputSystem {
       return;
     }
 
+    // v0.80：长线经营主面板——标签/翻页/出售入口/成就领取/图鉴/自动化
+    if (ui.panel === 'business') {
+      const rects = ui._businessRects || {};
+      for (const [key, rect] of Object.entries(rects)) {
+        if (!pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) continue;
+        let result = null;
+        if (key.startsWith('tab:')) {
+          ui.businessTab = key.slice(4);
+          ui.businessAchPage = 0;
+          ui.businessCodexPage = 0;
+          return;
+        }
+        if (key.startsWith('cat:')) {
+          ui.businessAchCategory = key.slice(4) === 'all' ? null : key.slice(4);
+          ui.businessAchPage = 0;
+          return;
+        }
+        if (key === 'page:prev') { ui.businessAchPage = Math.max(0, (ui.businessAchPage || 0) - 1); return; }
+        if (key === 'page:next') { ui.businessAchPage = (ui.businessAchPage || 0) + 1; return; }
+        if (key === 'codexPage:prev') { ui.businessCodexPage = Math.max(0, (ui.businessCodexPage || 0) - 1); return; }
+        if (key === 'codexPage:next') { ui.businessCodexPage = (ui.businessCodexPage || 0) + 1; return; }
+        if (key.startsWith('codexClaim:')) result = state.claimCodexGroup(key.slice(11));
+        else if (key.startsWith('codex:')) { ui.businessCodexGroup = key.slice(6); ui.businessCodexPage = 0; return; }
+        else if (key.startsWith('claim:')) result = state.claimAchievement(key.slice(6));
+        else if (key.startsWith('auto:')) result = state.upgradeAutomation(key.slice(5));
+        else if (key.startsWith('sell:')) {
+          if (!rect.available) { ui.toast = { text: '该渠道暂不可用', remaining: 2 }; return; }
+          ui.businessSellChannel = key.slice(5);
+          ui.businessSellPage = 0;
+          ui.panel = 'businessSell';
+          return;
+        }
+        if (result) ui.toast = { text: result.msg, remaining: 2.2 };
+        return;
+      }
+      return;
+    }
+
+    // v0.80：渠道出售二级面板——快速出售库存中的 1 件商品
+    if (ui.panel === 'businessSell') {
+      const rects = ui._businessSellRects || {};
+      for (const [key, rect] of Object.entries(rects)) {
+        if (!pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) continue;
+        if (key === 'page:prev') { ui.businessSellPage = Math.max(0, (ui.businessSellPage || 0) - 1); return; }
+        if (key === 'page:next') { ui.businessSellPage = (ui.businessSellPage || 0) + 1; return; }
+        const result = state.sellToChannel(ui.businessSellChannel, key, 1);
+        ui.toast = { text: result.msg, remaining: 2.2 };
+        return;
+      }
+      return;
+    }
+
     // 1.5) 左下角系统按钮（v0.8）：屏幕坐标、不随相机移动；优先级高于场景部件
     const shopBtn = ui._systemButtonRects?.shop;
     if (shopBtn && pointInRect(dx, dy, shopBtn.x, shopBtn.y, shopBtn.w, shopBtn.h)) {
@@ -1007,6 +1059,17 @@ class InputSystem {
       ui.newspaperPage = 0;
       ui.panel = 'newspaper';
       state.refreshNewspaper();
+      return;
+    }
+    // v0.80：经营入口——出售渠道 / 繁华度 / 成就 / 图鉴 / 自动化
+    const businessBtn = ui._systemButtonRects?.business;
+    if (businessBtn && pointInRect(dx, dy, businessBtn.x, businessBtn.y, businessBtn.w, businessBtn.h)) {
+      ui._shopReturnPanel = null;
+      ui.businessTab = 'channels';
+      ui.businessAchPage = 0;
+      ui.businessCodexPage = 0;
+      ui.businessSellPage = 0;
+      ui.panel = 'business';
       return;
     }
 

@@ -32,6 +32,10 @@ const WHITELIST = new Set([
   'friend_visit',
   'friend_purchase',
   'newspaper_open',
+  'channel_sell',
+  'achievement_claim',
+  'codex_claim',
+  'automation_upgrade',
 ]);
 
 const PRIVATE_KEYS = new Set([

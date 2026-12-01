@@ -234,6 +234,8 @@ export const GAME = {
       friends: { id: 'friends', x: 88, y: 608, w: 68, h: 72 },
       // v0.59：邮报入口排在好友右侧，沿用同一套屏幕坐标热区
       newspaper: { id: 'newspaper', x: 164, y: 608, w: 68, h: 72 },
+      // v0.80：经营入口（出售渠道 / 繁华度 / 成就 / 图鉴 / 自动化）
+      business: { id: 'business', x: 240, y: 608, w: 68, h: 72 },
     },
   },
   /**
@@ -660,6 +662,17 @@ export const FEED_RECIPES = {
     inputs: { wheat: 2, carrot: 2 }, output: 'sheepFeed', outputAmount: 4,
     processTime: 20, sellPrice: 22, exp: 8, color: '#A8B86A',
   },
+  // v0.80：蜜蜂吃糖浆、蚕吃桑叶（设计 §3.1 桑叶→养蚕），均为可生产原料，不新增通用饲料。
+  beeFeed: {
+    id: 'beeFeed', name: "蜜蜂饲料", unlockLevel: 18,
+    inputs: { syrup: 2, wheat: 1 }, output: 'beeFeed', outputAmount: 4,
+    processTime: 24, sellPrice: 48, exp: 12, color: '#E8B84B',
+  },
+  silkwormFeed: {
+    id: 'silkwormFeed', name: '蚕饲料', unlockLevel: 26,
+    inputs: { mulberry: 3 }, output: 'silkwormFeed', outputAmount: 4,
+    processTime: 28, sellPrice: 42, exp: 14, color: '#8FBF5A',
+  },
 };
 
 /**
@@ -687,6 +700,20 @@ export const ANIMALS = {
     buildCost: 150, feedCost: 8, feedAmount: 3, feedGood: 'sheepFeed', product: 'wool', productName: '羊毛',
     produceTime: 50, yield: 2, sellPrice: 22, exp: 9, capacity: 4, restTime: 10,
     color: '#FFFDF5', accent: '#D9C9A8',
+  },
+  // v0.80：v0.72 §3.2 动物原料补齐。蜜蜂 Lv18 产蜂蜜、蚕 Lv26 产蚕丝，
+  // 两者分别进入高级食品订单与织物订单，避免「解锁了却无变现出口」。
+  bee: {
+    id: 'bee', name: '蜂箱', animal: '蜜蜂', shopId: 'bee', unlockLevel: 18,
+    buildCost: 300, feedCost: 12, feedAmount: 2, feedGood: 'beeFeed', product: 'honey', productName: '蜂蜜',
+    produceTime: 65, yield: 2, sellPrice: 95, exp: 15, capacity: 4, restTime: 12,
+    color: '#F5D06A', accent: '#C98A28',
+  },
+  silkworm: {
+    id: 'silkworm', name: '蚕房', animal: '蚕', shopId: 'silkworm', unlockLevel: 26,
+    buildCost: 500, feedCost: 18, feedAmount: 2, feedGood: 'silkwormFeed', product: 'silk', productName: '蚕丝',
+    produceTime: 80, yield: 2, sellPrice: 160, exp: 20, capacity: 4, restTime: 14,
+    color: '#F2F0E2', accent: '#9B8A5A',
   },
 };
 
@@ -790,6 +817,64 @@ export const SHOP_ITEMS = {
   bush: {
     id: 'bush', name: '灌木丛', category: 'decoration', cost: 20, unlockLevel: 1,
     art: 'bush', effect: 'none', desc: '点缀角落 · 装饰',
+  },
+  // ===== v0.80：v0.72 §4.2 固定价表剩余条目 =====
+  // 铁律：单价一经写入永不随等级/持有量变化；高级设施只解锁出售渠道，不产出新配方。
+  apiary: {
+    id: 'apiary', name: '蜂箱', category: 'breeding', cost: 300, unlockLevel: 18,
+    art: 'livestock', effect: 'shelter', shelterFor: 'bee',
+    desc: '围栏可容纳 4 只蜜蜂 · 养殖建筑',
+  },
+  silkwormHouse: {
+    id: 'silkwormHouse', name: '蚕房', category: 'breeding', cost: 500, unlockLevel: 26,
+    art: 'livestock', effect: 'shelter', shelterFor: 'silkworm',
+    desc: '围栏可容纳 4 只蚕 · 养殖建筑',
+  },
+  bee: {
+    id: 'bee', name: '蜜蜂', category: 'animals', cost: 300, unlockLevel: 18,
+    art: 'animal', icon: '🐝', effect: 'animal', animalId: 'bee',
+    desc: '拖到蜂箱入住 · 动物',
+  },
+  silkworm: {
+    id: 'silkworm', name: '蚕', category: 'animals', cost: 500, unlockLevel: 26,
+    art: 'animal', icon: '🐛', effect: 'animal', animalId: 'silkworm',
+    desc: '拖到蚕房入住 · 动物',
+  },
+  wineWorkshop: {
+    id: 'wineWorkshop', name: '酒坊', category: 'production', cost: 500, unlockLevel: 18,
+    art: 'workshop', effect: 'none', desc: '葡萄/水果加工 · 生产设施',
+  },
+  weaveWorkshop: {
+    id: 'weaveWorkshop', name: '织坊', category: 'production', cost: 700, unlockLevel: 26,
+    art: 'workshop', effect: 'none', desc: '棉花/羊毛纺织 · 生产设施',
+  },
+  woodWorkshop: {
+    id: 'woodWorkshop', name: '木坊', category: 'production', cost: 900, unlockLevel: 34,
+    art: 'workshop', effect: 'none', desc: '高级品包装与家具 · 生产设施',
+  },
+  tradeStation: {
+    id: 'tradeStation', name: '商贸站', category: 'production', cost: 1200, unlockLevel: 12,
+    art: 'workshop', effect: 'none', desc: '解锁商贩上门渠道 · 生产设施',
+  },
+  auctionHouse: {
+    id: 'auctionHouse', name: '拍卖行', category: 'production', cost: 2000, unlockLevel: 35,
+    art: 'workshop', effect: 'none', desc: '解锁拍卖渠道 · 生产设施',
+  },
+  autoShelf: {
+    id: 'autoShelf', name: '自动货架', category: 'production', cost: 800, unlockLevel: 18,
+    art: 'workshop', effect: 'none', desc: '游客自动购买，被动收入 · 生产设施',
+  },
+  fountain: {
+    id: 'fountain', name: '喷泉', category: 'decoration', cost: 300, unlockLevel: 10,
+    art: 'fountain', effect: 'none', desc: '繁华度装饰 · 装饰',
+  },
+  statue: {
+    id: 'statue', name: '雕像', category: 'decoration', cost: 800, unlockLevel: 20,
+    art: 'statue', effect: 'none', desc: '繁华度装饰 · 装饰',
+  },
+  landmark: {
+    id: 'landmark', name: '地标建筑', category: 'decoration', cost: 2000, unlockLevel: 35,
+    art: 'landmark', effect: 'none', desc: '传奇田园的象征 · 装饰',
   },
 };
 
@@ -912,13 +997,18 @@ export const GOODS = {
   sheet: { name: '铁皮', icon: '🪟', color: '#B4B2A9', type: 'material', sellPrice: 14 },
   canvas: { name: '帆布', icon: '🧵', color: '#C9B478', type: 'material', sellPrice: 18 },
   leather: { name: '皮绳', icon: '🪢', color: '#8B5A2B', type: 'material', sellPrice: 22 },
+  // v0.80：蜜蜂/蚕产物与专属饲料（type=byproduct → 仓库，可直接交高级订单/上架）
+  honey: { name: '蜂蜜', icon: '🍯', color: '#D9A441', type: 'byproduct', sellPrice: 95 },
+  silk: { name: '蚕丝', icon: '🪢', color: '#E8E0C8', type: 'byproduct', sellPrice: 160 },
+  beeFeed: { name: '蜜蜂饲料', icon: '🍯', color: '#E8B84B', type: 'feed', sellPrice: 48 },
+  silkwormFeed: { name: '蚕饲料', icon: '🌿', color: '#8FBF5A', type: 'feed', sellPrice: 42 },
 };
 
 /**
  * 订单配置
  * require: 需求商品 { 商品ID: 数量 }；奖励金币与经验
  */
-export const ORDERS = [
+const BASE_ORDERS = [
   // v0.60：Demo 初始订单固定为鸡蛋 ×2，不参与常规轮转；STEP11 交付后回到普通订单池。
   { id: 'o0', name: '农场蛋品', require: { egg: 2 }, rewardGold: 100, rewardExp: 20, unlockLevel: 1, demoInitial: true },
   { id: 'o1', name: '早餐订单', require: { wheat: 4 }, rewardGold: 30, rewardExp: 8, unlockLevel: 1 },
@@ -963,6 +1053,51 @@ export const ORDERS = [
   { id: 'o34', name: '咖啡粉订单', require: { coffeePowder: 4 }, rewardGold: 2800, rewardExp: 170, unlockLevel: 30 },
   { id: 'o35', name: '葡萄汁批发', require: { grapeJuice: 5 }, rewardGold: 900, rewardExp: 80, unlockLevel: 36 },
 ];
+
+/**
+ * v0.80：订单模板补齐到 120 条（v0.72 §10.2「120 模板轮转 15 次」）。
+ * 每行 = [需求道具, 数量, 解锁等级, 奖励道具?, 奖励数量?]；金币/经验由道具参考价与等级推导，
+ * 公式集中在此处声明，逻辑代码不写数值。工具/材料奖励继续作为不可生产道具的投放口。
+ * 新订单全部 ≥6 级，保证 Demo 与 STEP11 的订单池口径不受影响。
+ */
+const LONG_ORDER_PLAN = [
+  ['tomato', 6, 6], ['carrotJuice', 6, 6, 'axe', 1], ['cornFlour', 6, 6], ['pastaSauce', 4, 6],
+  ['sugar', 6, 7], ['cream', 6, 7, 'wood', 2], ['cheese', 5, 7], ['carrotPie', 3, 8],
+  ['dough', 8, 8], ['cornFlakes', 6, 8, 'pickaxe', 1], ['tomatoSauce', 8, 9], ['yarn', 6, 9],
+  ['syrup', 5, 10], ['candy', 4, 10, 'shovel', 1], ['flour', 10, 11], ['fabric', 3, 11],
+  ['fabric', 5, 12], ['butter', 4, 12, 'barrel', 2], ['bread', 12, 13], ['coffeePowder', 5, 14],
+  ['cottonThread', 8, 14, 'saw', 1], ['scarf', 5, 15], ['mixedFeed', 4, 15], ['honey', 4, 18],
+  ['cake', 4, 18, 'hoop', 1], ['grapeJuice', 8, 18], ['silk', 4, 19], ['wine', 4, 19],
+  ['weddingCake', 2, 20, 'dynamite', 1], ['strawberryJam', 6, 20], ['butter', 5, 21, 'sheet', 2],
+  ['pizza', 3, 22], ['candy', 6, 22], ['agedWine', 2, 22, 'leather', 2], ['strawberryJam', 6, 23],
+  ['strawberryCake', 4, 23], ['fineFabric', 3, 23], ['latte', 1, 24, 'land_deed', 1],
+  ['carrotPie', 4, 24], ['clothing', 3, 25], ['coffeeDrink', 4, 26, 'nail', 4],
+  ['honey', 6, 26], ['silk', 6, 27], ['strawberryGift', 2, 28], ['agedWine', 3, 28, 'canvas', 2],
+  ['wine', 6, 29], ['latte', 2, 29], ['pizza', 4, 30], ['grapeJuice', 10, 31, 'dynamite', 2],
+  ['strawberryGift', 3, 32], ['clothing', 4, 32], ['coffeePowder', 8, 33], ['fineFabric', 4, 34],
+  ['latte', 2, 35, 'leather', 3], ['honey', 8, 35], ['silk', 8, 36], ['agedWine', 4, 37],
+  ['strawberryGift', 4, 38, 'land_deed', 1], ['coffeeDrink', 6, 39], ['weddingCake', 3, 40],
+  ['latte', 3, 41, 'dynamite', 3], ['fineFabric', 5, 42], ['strawberryGift', 5, 43],
+  ['agedWine', 5, 44], ['coffeeDrink', 8, 45, 'leather', 4], ['latte', 4, 46],
+  ['strawberryGift', 6, 47], ['wine', 10, 48, 'land_deed', 2], ['latte', 5, 49],
+  ['fineFabric', 6, 50], ['agedWine', 6, 51, 'dynamite', 4], ['strawberryGift', 7, 52],
+  ['coffeeDrink', 10, 53], ['latte', 6, 54, 'leather', 5], ['strawberryGift', 8, 55],
+  ['agedWine', 8, 56], ['latte', 7, 57, 'land_deed', 2], ['strawberryGift', 9, 58],
+  ['weddingCake', 6, 59], ['latte', 8, 60, 'land_deed', 3],
+  ['honey', 10, 58], ['silk', 10, 59], ['strawberryGift', 10, 60], ['fineFabric', 8, 60, 'leather', 5],
+];
+const LONG_ORDERS = LONG_ORDER_PLAN.map(([goodId, qty, unlockLevel, rewardGood, rewardQty], i) => {
+  const meta = GOODS[goodId];
+  const gold = Math.round((meta?.sellPrice || 10) * qty * 1.6 + unlockLevel * 20);
+  const exp = Math.round(10 + unlockLevel * 4);
+  const suffix = ['订单', '批发', '精选', '大宗', '特供', '直供'][i % 6];
+  return {
+    id: `o${BASE_ORDERS.length + i}`, name: `${meta?.name || goodId}${suffix}`,
+    require: { [goodId]: qty }, rewardGold: gold, rewardExp: exp, unlockLevel,
+    ...(rewardGood ? { reward: { goods: { [rewardGood]: rewardQty || 1 } } } : {}),
+  };
+});
+export const ORDERS = [...BASE_ORDERS, ...LONG_ORDERS];
 
 /**
  * 等级配置（累计经验门槛）

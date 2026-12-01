@@ -136,7 +136,9 @@ test('商店灰显口径：等级 / 金币 / 已建成 三种原因', () => {
 
   assert.equal(g.placeBuilding('workshop', 180, 640).ok, true);
   assert.equal(g.getShopViews().find(v => v.id === 'workshop').reason, '已建成');
-  assert.deepEqual(g.getShopViews('decoration').map(v => v.id), ['flowerbed', 'tree', 'bush']);
+  // v0.80：固定价装饰表补齐喷泉/雕像/地标，繁华度依赖可重复购买的装饰沉淀池
+  assert.deepEqual(g.getShopViews('decoration').map(v => v.id),
+    ['flowerbed', 'tree', 'bush', 'fountain', 'statue', 'landmark']);
 });
 
 /* ==================== 放置合法性 ==================== */

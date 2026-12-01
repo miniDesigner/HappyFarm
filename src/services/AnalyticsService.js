@@ -23,6 +23,11 @@ export const ANALYTICS_EVENTS = Object.freeze([
   'friend_visit',
   'friend_purchase',
   'newspaper_open',
+  // v0.80 长线经营
+  'channel_sell',
+  'achievement_claim',
+  'codex_claim',
+  'automation_upgrade',
 ]);
 const EVENT_SET = new Set(ANALYTICS_EVENTS);
 

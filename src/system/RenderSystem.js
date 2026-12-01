@@ -247,6 +247,8 @@ class RenderSystem {
       if (ui.panel === 'obstacle') this._drawObstaclePanel(ctx, state, ui); // v0.78 P0-B：清障面板
       if (ui.panel === 'build') this._drawBuildPanel(ctx, state, ui);
       if (ui.panel === 'shop') this._drawShopPanel(ctx, state, ui);
+      if (ui.panel === 'business') this._drawBusinessPanel(ctx, state, ui); // v0.80 长线经营
+      if (ui.panel === 'businessSell') this._drawBusinessSellPanel(ctx, state, ui); // v0.80 渠道出售
       // 放置模式：屏幕层取消胶囊（世界层的半透明预览在上方已绘制）
       this._drawPlacementCancel(ctx, ui);
       // v0.31：长按计时中的抓取反馈（跟随对象顶部，UI 层不随相机缩放）
@@ -344,6 +346,7 @@ class RenderSystem {
       shop: { icon: '🛒', label: '商店', stroke: '#3E8ECC', color: '#2C5F86' },
       friends: { icon: '👥', label: '好友', stroke: '#4E9E68', color: '#2E6B45' },
       newspaper: { icon: '🗞️', label: '邮报', stroke: '#C78B3D', color: '#8A5B21' },
+      business: { icon: '🏆', label: '经营', stroke: '#8A6408', color: '#6E4E08' },
     };
     ui._systemButtonRects = {};
     if (ui.placement || ui._reposition) return;
@@ -2296,6 +2299,282 @@ class RenderSystem {
    * 布局锚点：抽屉下沿贴齐安全区底部；页签在卡片上方；卡片按页展示，最多三列。
    * 交互：点页签换页；按住卡片拖出 → 抽屉关闭露出场景 → 合法落点松手才扣费。
    */
+  /**
+   * v0.80：长线经营总面板。五个标签页共用一块木牌窗体，热区统一注册到
+   * ui._businessRects，输入层只按 key 分发，避免渲染与点击各写一套坐标。
+   */
+  _drawBusinessPanel(ctx, state, ui) {
+    const colors = getGameConfig().colors;
+    const pw = DESIGN_W - 24, ph = 560, px = 12, py = Math.max(40, (this.viewH - ph) / 2);
+    ui._modalRect = { x: px, y: py, w: pw, h: ph };
+    ui._modalClose = { x: px + pw - 54, y: py + 10, w: 44, h: 44 };
+    ui._businessRects = {};
+    this._drawModalBg(ctx);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
+    drawText(ctx, '🏆 农场经营', px + 18, py + 30, { size: 17, color: colors.text, weight: 'bold', align: 'left' });
+    drawText(ctx, '✕', px + pw - 32, py + 30, { size: 16, color: colors.textLight });
+    const prosperity = state.getProsperityView();
+    fillRoundRect(ctx, px + 12, py + 48, pw - 24, 42, 10, '#FFF4DC');
+    strokeRoundRect(ctx, px + 12, py + 48, pw - 24, 42, 10, '#E0B96A', 1.5);
+    drawText(ctx, `${prosperity.tier} · 繁华度 ${prosperity.total}`, px + 24, py + 69, {
+      size: 13, color: colors.rewardText, weight: 'bold', align: 'left',
+    });
+    drawText(ctx, prosperity.next ? `下一级 ${prosperity.next.min}` : '已达最高级', px + pw - 24, py + 69, {
+      size: 10, color: colors.textLight, align: 'right',
+    });
+
+    const tabs = [
+      { id: 'channels', name: '出售' },
+      { id: 'prosperity', name: '繁华' },
+      { id: 'achievements', name: '成就' },
+      { id: 'codex', name: '图鉴' },
+      { id: 'automation', name: '自动化' },
+    ];
+    const tab = tabs.some(t => t.id === ui.businessTab) ? ui.businessTab : 'channels';
+    ui.businessTab = tab;
+    tabs.forEach((t, i) => {
+      const x = px + 12 + i * 72, y = py + 100, w = 68, h = 40;
+      const active = t.id === tab;
+      fillRoundRect(ctx, x, y, w, h, 10, active ? '#2E7A3B' : '#EFE4CC');
+      drawText(ctx, t.name, x + w / 2, y + h / 2, {
+        size: 12, color: active ? '#FFFFFF' : colors.textLight, weight: 'bold',
+      });
+      ui._businessRects[`tab:${t.id}`] = { x, y, w, h };
+    });
+
+    if (tab === 'channels') this._drawBusinessChannels(ctx, state, ui, px, py + 150, pw);
+    else if (tab === 'prosperity') this._drawBusinessProsperity(ctx, state, ui, px, py + 150, pw);
+    else if (tab === 'achievements') this._drawBusinessAchievements(ctx, state, ui, px, py + 150, pw);
+    else if (tab === 'codex') this._drawBusinessCodex(ctx, state, ui, px, py + 150, pw);
+    else this._drawBusinessAutomation(ctx, state, ui, px, py + 150, pw);
+  }
+
+  /** 出售渠道：8 条渠道的等级/建筑/限额状态与「出售」入口 */
+  _drawBusinessChannels(ctx, state, ui, px, top, pw) {
+    const colors = getGameConfig().colors;
+    const views = state.getBusinessViews();
+    views.forEach((v, i) => {
+      const y = top + i * 48;
+      fillRoundRect(ctx, px + 12, y, pw - 24, 44, 10, v.available ? '#FFF6E2' : '#EFE9DC');
+      strokeRoundRect(ctx, px + 12, y, pw - 24, 44, 10, v.available ? '#E0B96A' : '#CFC6B4', 1.2);
+      drawText(ctx, v.icon, px + 32, y + 22, { size: 19 });
+      drawText(ctx, `${v.name} ×${v.mul.toFixed(2)}`, px + 56, y + 16, {
+        size: 12, color: colors.text, weight: 'bold', align: 'left',
+      });
+      drawText(ctx, v.available ? `${v.remaining}/${v.limit} 次 · ${v.limitPeriod === 'week' ? '本周' : '今日'}`
+        : (v.reason || '暂不可用'), px + 56, y + 34, {
+        size: 10, color: v.available ? colors.successText : colors.textLight, align: 'left',
+      });
+      const bx = px + pw - 88, bw = 68;
+      fillRoundRect(ctx, bx, y + 4, bw, 36, 9, v.available ? '#2E7A3B' : '#7A6A50');
+      drawText(ctx, '出售', bx + bw / 2, y + 22, { size: 12, color: '#FFFFFF', weight: 'bold' });
+      ui._businessRects[`sell:${v.id}`] = { x: bx, y, w: bw, h: 44, available: v.available };
+    });
+    drawText(ctx, '高价渠道收顶级品 · 商店单价永久固定，出售只按参考价结算',
+      px + pw / 2, top + 8 * 48 + 18, { size: 9, color: colors.textLight });
+  }
+
+  /** 繁华度：公式五要素实时展开 */
+  _drawBusinessProsperity(ctx, state, ui, px, top, pw) {
+    const colors = getGameConfig().colors;
+    const v = state.getProsperityView();
+    drawText(ctx, `繁华度 ${v.total} · ${v.tier}`, px + pw / 2, top + 14, {
+      size: 15, color: colors.rewardText, weight: 'bold',
+    });
+    v.parts.forEach((p, i) => {
+      const y = top + 36 + i * 60;
+      fillRoundRect(ctx, px + 12, y, pw - 24, 52, 10, '#FFF6E2');
+      strokeRoundRect(ctx, px + 12, y, pw - 24, 52, 10, '#E0B96A', 1.2);
+      drawText(ctx, p.name, px + 28, y + 26, { size: 13, color: colors.text, weight: 'bold', align: 'left' });
+      drawText(ctx, `${p.count} × ${p.each} = ${p.score}`, px + pw - 28, y + 26, {
+        size: 12, color: colors.rewardText, align: 'right',
+      });
+    });
+    drawText(ctx, '建筑+装饰+运转设施+自动化+渠道，满 70 进入传奇田园',
+      px + pw / 2, top + 36 + 5 * 60 + 18, { size: 9, color: colors.textLight });
+  }
+
+  /** 成就：分类筛选 + 每页 6 条 + 领取按钮 */
+  _drawBusinessAchievements(ctx, state, ui, px, top, pw) {
+    const colors = getGameConfig().colors;
+    const cats = [
+      { id: null, name: '全部' }, { id: 'craft', name: '加工' }, { id: 'collect', name: '品级' },
+      { id: 'business', name: '经营' }, { id: 'prosperity', name: '繁华' }, { id: 'social', name: '社交' },
+    ];
+    cats.forEach((c, i) => {
+      const x = px + 12 + i * 60, y = top, w = 56, h = 38;
+      const active = (ui.businessAchCategory || null) === c.id;
+      fillRoundRect(ctx, x, y, w, h, 9, active ? '#2E7A3B' : '#EFE4CC');
+      drawText(ctx, c.name, x + w / 2, y + h / 2, {
+        size: 11, color: active ? '#FFFFFF' : colors.textLight, weight: 'bold',
+      });
+      ui._businessRects[`cat:${c.id || 'all'}`] = { x, y, w, h };
+    });
+    const all = state.getAchievementViews(ui.businessAchCategory || null);
+    const perPage = 6;
+    const maxPage = Math.max(0, Math.ceil(all.length / perPage) - 1);
+    const page = Math.min(maxPage, Math.max(0, Number(ui.businessAchPage) || 0));
+    ui.businessAchPage = page;
+    const shown = all.slice(page * perPage, (page + 1) * perPage);
+    shown.forEach((a, i) => {
+      const y = top + 46 + i * 48;
+      fillRoundRect(ctx, px + 12, y, pw - 24, 44, 10, a.claimable ? '#FFF0C8' : '#FFF6E2');
+      strokeRoundRect(ctx, px + 12, y, pw - 24, 44, 10, a.claimable ? '#C98A28' : '#E0B96A', 1.2);
+      drawText(ctx, a.name, px + 24, y + 15, { size: 11, color: colors.text, weight: 'bold', align: 'left' });
+      drawText(ctx, `${a.progress}/${a.target} · +${a.reward.gold}金`, px + 24, y + 33, {
+        size: 10, color: colors.textLight, align: 'left',
+      });
+      if (!a.claimed) {
+        const bx = px + pw - 88, bw = 68;
+        fillRoundRect(ctx, bx, y + 4, bw, 36, 9, a.claimable ? '#2E7A3B' : '#7A6A50');
+        drawText(ctx, a.claimable ? '领取' : '未达成', bx + bw / 2, y + 22, {
+          size: 11, color: '#FFFFFF', weight: 'bold',
+        });
+        if (a.claimable) ui._businessRects[`claim:${a.id}`] = { x: bx, y, w: bw, h: 44 };
+      }
+    });
+    const by = top + 344;
+    fillRoundRect(ctx, px + 24, by, 76, 40, 9, page > 0 ? '#8AA46B' : '#D2CCC0');
+    drawText(ctx, '上一页', px + 62, by + 20, { size: 11, color: '#FFFFFF', weight: 'bold' });
+    drawText(ctx, `${page + 1}/${maxPage + 1} · ${all.length}项`, px + pw / 2, by + 20, {
+      size: 10, color: colors.textLight,
+    });
+    fillRoundRect(ctx, px + pw - 100, by, 76, 40, 9, page < maxPage ? '#8AA46B' : '#D2CCC0');
+    drawText(ctx, '下一页', px + pw - 62, by + 20, { size: 11, color: '#FFFFFF', weight: 'bold' });
+    if (page > 0) ui._businessRects['page:prev'] = { x: px + 24, y: by, w: 76, h: 40 };
+    if (page < maxPage) ui._businessRects['page:next'] = { x: px + pw - 100, y: by, w: 76, h: 40 };
+  }
+
+  /** 图鉴：4 组进度与整组奖励，点组查看道具发现态 */
+  _drawBusinessCodex(ctx, state, ui, px, top, pw) {
+    const colors = getGameConfig().colors;
+    const groups = state.getCodexViews();
+    groups.forEach((g, i) => {
+      const y = top + i * 58;
+      fillRoundRect(ctx, px + 12, y, pw - 24, 52, 10, g.complete ? '#FFF0C8' : '#FFF6E2');
+      strokeRoundRect(ctx, px + 12, y, pw - 24, 52, 10, g.complete ? '#C98A28' : '#E0B96A', 1.2);
+      drawText(ctx, g.icon, px + 30, y + 26, { size: 20 });
+      drawText(ctx, g.name, px + 52, y + 19, { size: 12, color: colors.text, weight: 'bold', align: 'left' });
+      drawText(ctx, `${g.found}/${g.items.length} · 奖励 ${g.rewardGold}金`, px + 52, y + 37, {
+        size: 10, color: colors.textLight, align: 'left',
+      });
+      ui._businessRects[`codex:${g.id}`] = { x: px + 12, y, w: pw - 24, h: 52 };
+      if (g.complete && !g.claimed) {
+        const bx = px + pw - 84, bw = 64;
+        fillRoundRect(ctx, bx, y + 8, bw, 36, 9, '#2E7A3B');
+        drawText(ctx, '领奖', bx + bw / 2, y + 26, { size: 11, color: '#FFFFFF', weight: 'bold' });
+        ui._businessRects[`codexClaim:${g.id}`] = { x: bx, y: y + 4, w: bw, h: 44 };
+      }
+    });
+    const selected = groups.find(g => g.id === ui.businessCodexGroup) || groups[0];
+    ui.businessCodexGroup = selected.id;
+    // 每页 8 件（4×2 网格）：第三行会与底部分页按钮重叠，故严格限制两行
+    const perPage = 8;
+    const maxPage = Math.max(0, Math.ceil(selected.items.length / perPage) - 1);
+    const page = Math.min(maxPage, Math.max(0, Number(ui.businessCodexPage) || 0));
+    ui.businessCodexPage = page;
+    drawText(ctx, `${selected.name} · ${page + 1}/${maxPage + 1}`, px + pw / 2, top + 244, {
+      size: 11, color: colors.rewardText, weight: 'bold',
+    });
+    selected.items.slice(page * perPage, (page + 1) * perPage).forEach((item, i) => {
+      const x = px + 14 + (i % 4) * 90, y = top + 258 + Math.floor(i / 4) * 42;
+      fillRoundRect(ctx, x, y, 86, 38, 8, item.discovered ? '#FFF6E2' : '#E9E3D6');
+      drawText(ctx, item.discovered ? `${item.icon} ${item.name}` : '❔ ???', x + 43, y + 19, {
+        size: 10, color: item.discovered ? colors.text : colors.textLight,
+      });
+    });
+    const pagerY = top + 352;
+    if (page > 0) ui._businessRects['codexPage:prev'] = { x: px + 24, y: pagerY, w: 76, h: 40 };
+    if (page < maxPage) ui._businessRects['codexPage:next'] = { x: px + pw - 100, y: pagerY, w: 76, h: 40 };
+    fillRoundRect(ctx, px + 24, pagerY, 76, 40, 9, page > 0 ? '#8AA46B' : '#D2CCC0');
+    drawText(ctx, '上一页', px + 62, pagerY + 20, { size: 11, color: '#FFFFFF', weight: 'bold' });
+    fillRoundRect(ctx, px + pw - 100, pagerY, 76, 40, 9, page < maxPage ? '#8AA46B' : '#D2CCC0');
+    drawText(ctx, '下一页', px + pw - 62, pagerY + 20, { size: 11, color: '#FFFFFF', weight: 'bold' });
+  }
+
+  /** 自动化：买断式升级，直接计入繁华度 */
+  _drawBusinessAutomation(ctx, state, ui, px, top, pw) {
+    const colors = getGameConfig().colors;
+    const views = state.getAutomationViews();
+    views.forEach((a, i) => {
+      const y = top + i * 78;
+      fillRoundRect(ctx, px + 12, y, pw - 24, 70, 10, a.owned ? '#E7F2DA' : '#FFF6E2');
+      strokeRoundRect(ctx, px + 12, y, pw - 24, 70, 10, a.owned ? '#5BA838' : '#E0B96A', 1.2);
+      drawText(ctx, a.icon, px + 32, y + 24, { size: 21 });
+      drawText(ctx, a.name, px + 56, y + 19, { size: 13, color: colors.text, weight: 'bold', align: 'left' });
+      drawText(ctx, a.desc, px + 56, y + 39, { size: 9, color: colors.textLight, align: 'left' });
+      drawText(ctx, a.owned ? '已启用 · 繁华度 +5' : `${a.gold}金 · ${a.exp}经验`, px + 56, y + 57, {
+        size: 10, color: colors.rewardText, align: 'left',
+      });
+      if (!a.owned) {
+        const bx = px + pw - 90, bw = 70;
+        const ok = !a.reason;
+        fillRoundRect(ctx, bx, y + 18, bw, 36, 9, ok ? '#2E7A3B' : '#7A6A50');
+        drawText(ctx, ok ? '启用' : a.reason, bx + bw / 2, y + 36, {
+          size: 10, color: '#FFFFFF', weight: 'bold',
+        });
+        if (ok) ui._businessRects[`auto:${a.id}`] = { x: bx, y: y + 14, w: bw, h: 44 };
+      }
+    });
+    drawText(ctx, '自动化等级越高，农场越像「自己运转」的传奇田园',
+      px + pw / 2, top + 250, { size: 10, color: colors.textLight });
+  }
+
+  /** 渠道出售二级面板：列出玩家库存并给出快捷出售按钮 */
+  _drawBusinessSellPanel(ctx, state, ui) {
+    const colors = getGameConfig().colors;
+    const channel = state.getSaleChannel?.(ui.businessSellChannel) || null;
+    const pw = DESIGN_W - 32, ph = 520, px = 16, py = Math.max(40, (this.viewH - ph) / 2);
+    ui._modalRect = { x: px, y: py, w: pw, h: ph };
+    ui._modalClose = { x: px + pw - 54, y: py + 10, w: 44, h: 44 };
+    ui._businessSellRects = {};
+    this._drawModalBg(ctx);
+    fillWoodPanel(ctx, px, py, pw, ph, 20);
+    drawText(ctx, `💰 ${channel?.name || '出售'} · 选道具`, px + 18, py + 30, {
+      size: 16, color: colors.text, weight: 'bold', align: 'left',
+    });
+    drawText(ctx, '✕', px + pw - 32, py + 30, { size: 16, color: colors.textLight });
+    const items = [
+      ...state.player.getItems('granary'),
+      ...state.player.getItems('warehouse'),
+    ].filter(([id]) => {
+      if (channel?.minTier === 'top') return state._topGoods().has(id);
+      return !!getGood(id);
+    });
+    if (!items.length) {
+      drawText(ctx, '暂无可出售的道具', px + pw / 2, py + ph / 2, { size: 13, color: colors.textLight });
+      return;
+    }
+    const perPage = 7;
+    const maxPage = Math.max(0, Math.ceil(items.length / perPage) - 1);
+    const page = Math.min(maxPage, Math.max(0, Number(ui.businessSellPage) || 0));
+    ui.businessSellPage = page;
+    items.slice(page * perPage, (page + 1) * perPage).forEach(([id, qty], i) => {
+      const good = getGood(id);
+      const y = py + 56 + i * 54;
+      fillRoundRect(ctx, px + 12, y, pw - 24, 50, 10, '#FFF6E2');
+      strokeRoundRect(ctx, px + 12, y, pw - 24, 50, 10, '#E0B96A', 1.2);
+      drawText(ctx, good?.icon || '📦', px + 32, y + 25, { size: 19 });
+      drawText(ctx, `${good?.name || id} ×${qty}`, px + 58, y + 19, {
+        size: 12, color: colors.text, weight: 'bold', align: 'left',
+      });
+      const price = Math.max(1, Math.round((good?.sellPrice || 1) * (channel?.mul || 1)));
+      drawText(ctx, `${price}金/件`, px + 58, y + 37, { size: 10, color: colors.rewardText, align: 'left' });
+      const bx = px + pw - 92, bw = 72;
+      fillRoundRect(ctx, bx, y + 7, bw, 36, 9, '#2E7A3B');
+      drawText(ctx, '出售1件', bx + bw / 2, y + 25, { size: 11, color: '#FFFFFF', weight: 'bold' });
+      ui._businessSellRects[id] = { x: bx, y: y + 3, w: bw, h: 44 };
+    });
+    const by = py + ph - 58;
+    fillRoundRect(ctx, px + 24, by, 76, 40, 9, page > 0 ? '#8AA46B' : '#D2CCC0');
+    drawText(ctx, '上一页', px + 62, by + 20, { size: 11, color: '#FFFFFF', weight: 'bold' });
+    drawText(ctx, `${page + 1}/${maxPage + 1}`, px + pw / 2, by + 20, { size: 11, color: colors.textLight });
+    fillRoundRect(ctx, px + pw - 100, by, 76, 40, 9, page < maxPage ? '#8AA46B' : '#D2CCC0');
+    drawText(ctx, '下一页', px + pw - 62, by + 20, { size: 11, color: '#FFFFFF', weight: 'bold' });
+    if (page > 0) ui._businessSellRects['page:prev'] = { x: px + 24, y: by, w: 76, h: 40 };
+    if (page < maxPage) ui._businessSellRects['page:next'] = { x: px + pw - 100, y: by, w: 76, h: 40 };
+  }
+
   _drawShopPanel(ctx, state, ui) {
     const colors = getGameConfig().colors;
     this._drawModalBg(ctx);
