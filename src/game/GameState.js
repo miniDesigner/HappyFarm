@@ -22,7 +22,7 @@ import {
   getSocialConfig, getStallSlotConfig, getStallItemConfig, getNewspaperConfig, getGoodUnlockLevel,
   isUnlocked, getUnlockLevel, getUnlocksAtLevel,
   getLongTermObstacles, getObstacleKind, getStorageUpgrades,
-  getSaleChannels, getSaleChannel, getProsperityConfig, getAutomationLevels, getAutomationLevel,
+  getSaleChannels, getSaleChannel, getProsperityConfig,
   getAchievements, getAchievement, getCodexGroups, getProcessChains,
 } from '../data/ConfigLoader.js';
 
@@ -76,7 +76,6 @@ class GameState {
       stats: {},          // 累计统计键 → 次数（成就进度源）
       discovered: {},     // 图鉴发现记录 { goodId|shopId: true }
       achievements: {},   // 成就领取记录 { achievementId: { claimed: true, at: ts } }
-      automation: {},     // 自动化已购等级 { automationId: 1 }
       codexClaimed: {},   // 图鉴组奖励领取记录
       daily: { date: '', counts: {}, earned: 0 },
       weekly: { key: '', counts: {}, earned: 0 },
@@ -488,7 +487,6 @@ class GameState {
         stats: { ...(b.stats || {}) },
         discovered: { ...(b.discovered || {}) },
         achievements: { ...(b.achievements || {}) },
-        automation: { ...(b.automation || {}) },
         codexClaimed: { ...(b.codexClaimed || {}) },
         daily: b.daily || def.daily,
         weekly: b.weekly || def.weekly,
@@ -1797,7 +1795,7 @@ class GameState {
       case 'buildingCount': return p.buildings;
       case 'decorationCount': return p.decorations;
       case 'facilityCount': return p.facilities;
-      case 'automationTotal': return p.automation;
+      case 'channelUnlocked': return p.channels;
       case 'tileCount': return this.tiles.length;
       case 'storageLevel': return this.getStorageLevel('granary');
       case 'goldEarned': return Number(b.stats.goldEarned) || 0;
@@ -1809,8 +1807,8 @@ class GameState {
   }
 
   /**
-   * v0.72 §6.2：繁华度 = 建筑×2 + 装饰×1 + 运转设施×3 + 自动化×5 + 渠道×4。
-   * 计数只从「已落地建筑 / 已购自动化 / 等级与建筑双门槛的渠道」派生，不写第二份进度。
+   * v0.82：繁华度 = 建筑×2 + 装饰×1 + 运转设施×3 + 渠道×4（自动化项已整体移除）。
+   * 计数只从「已落地建筑 / 等级与建筑双门槛的渠道」派生，不写第二份进度。
    */
   getProsperityView() {
     const w = getProsperityConfig().weights;
@@ -1821,21 +1819,19 @@ class GameState {
       const item = getShopItem(b.shopId);
       return item?.category === 'production' && item.effect !== 'expand';
     }).length;
-    const automation = Object.values(this.business?.automation || {}).filter(v => v > 0).length;
     const channelViews = this.getBusinessViews();
     const channels = channelViews.filter(v => v.unlocked).length;
     const parts = [
       { id: 'building', name: '建筑', count: buildings.length, each: w.building, score: buildings.length * w.building },
       { id: 'decoration', name: '装饰', count: decorations, each: w.decoration, score: decorations * w.decoration },
       { id: 'facility', name: '运转设施', count: facilities, each: w.facility, score: facilities * w.facility },
-      { id: 'automation', name: '自动化', count: automation, each: w.automation, score: automation * w.automation },
       { id: 'channel', name: '出售渠道', count: channels, each: w.channel, score: channels * w.channel },
     ];
     const total = parts.reduce((s, p) => s + p.score, 0);
     let tier = tierList[0];
     for (const t of tierList) if (total >= t.min) tier = t;
     return { total, tier: tier.title, color: tier.color, next: tierList[tierList.indexOf(tier) + 1] || null,
-      buildings: buildings.length, decorations, facilities, automation, channels, parts };
+      buildings: buildings.length, decorations, facilities, channels, parts };
   }
 
   /** 出售渠道视图（等级/建筑/限额三态灰显的唯一口径） */
@@ -1951,33 +1947,6 @@ class GameState {
     return { ok: true, msg: `${g.name}集齐 · +${g.rewardGold}金币` };
   }
 
-  /** 自动化视图 */
-  getAutomationViews() {
-    const lv = this.player.level;
-    const owned = this.business?.automation || {};
-    return getAutomationLevels().map(a => ({
-      ...a, owned: !!owned[a.id], progress: owned[a.id] ? 1 : 0,
-      reason: owned[a.id] ? '已启用' : (lv < a.unlockLevel ? `需 ${a.unlockLevel} 级` : ''),
-    }));
-  }
-
-  /** 购买自动化（一次买断，计入繁华度与统计） */
-  upgradeAutomation(id) {
-    const a = getAutomationLevel(id);
-    if (!a) return { ok: false, msg: '自动化不存在' };
-    const view = this.getAutomationViews().find(v => v.id === id);
-    if (view.owned) return { ok: false, msg: '已启用' };
-    if (this.player.level < a.unlockLevel) return { ok: false, msg: `需 ${a.unlockLevel} 级` };
-    if (this.player.gold < a.gold) return { ok: false, msg: `需要 ${a.gold} 金币` };
-    this.player.gold -= a.gold;
-    this.business.automation[id] = 1;
-    this.bumpStat('automationTotal', 1);
-    if (a.exp) this.player.addExp(a.exp);
-    trackEvent('automation_upgrade', { automation: id });
-    this._notify();
-    return { ok: true, msg: `${a.name}已启用 · 繁华度 +5` };
-  }
-
   /** 供 SaveSystem 组装存档 */
   getBusinessSaveData() {
     const b = this.business || (this.business = this._newBusinessState());
@@ -1985,7 +1954,6 @@ class GameState {
       stats: { ...b.stats },
       discovered: { ...b.discovered },
       achievements: { ...b.achievements },
-      automation: { ...b.automation },
       codexClaimed: { ...b.codexClaimed },
       daily: { ...b.daily },
       weekly: { ...b.weekly },

@@ -1,7 +1,7 @@
 /**
- * v0.80 数值设计全量内容落地专项测试
+ * v0.80 数值设计全量内容落地 + v0.82 功能建筑化专项测试
  *
- * 覆盖：120 订单 / 5 动物 / 8 出售渠道 / 繁华度 / 120 成就 / 4 组图鉴 / 3 级自动化
+ * 覆盖：120 订单 / 5 动物 / 8 渠道 / 繁华度 / 120 成就 / 4 组图鉴 / 10 栋功能建筑
  * 运行：node --test tests/full-content-v80.test.js
  */
 import test from 'node:test';
@@ -13,7 +13,8 @@ import RenderSystem from '../src/system/RenderSystem.js';
 import InputSystem from '../src/system/InputSystem.js';
 import {
   getCrops, getRecipes, getOrders, getLevels, getAnimals, getShopItems, getGoods,
-  getSaleChannels, getAchievements, getCodexGroups, getAutomationLevels, getGameConfig,
+  getSaleChannels, getAchievements, getCodexGroups, getGameConfig,
+  getFeatureBuildings, getFeatureBuilding, getChannelBuilding,
 } from '../src/data/ConfigLoader.js';
 import Analytics from '../src/services/AnalyticsService.js';
 
@@ -49,6 +50,11 @@ function harness() {
   return { state, renderer, ui, input, redraw };
 }
 const tap = (h, rect) => h.input.handleTap(rect.x + 10, rect.y + 10);
+/** 功能建筑热区是世界坐标，先逆变换到设计坐标再模拟点击 */
+const tapWorld = (h, rect) => {
+  const p = h.renderer.worldToDesign(rect.x + rect.w / 2, rect.y + rect.h / 2);
+  h.input.handleTap(p.x, p.y);
+};
 
 // ============ 配置规模 ============
 
@@ -71,7 +77,7 @@ test('v0.80：内容规模对齐设计——10 作物 / 35 配方 / 120 订单 /
   assert.ok(getShopItems().auctionHouse && getShopItems().landmark, '固定价高级设施与地标已落地');
 });
 
-test('v0.80：8 渠道 / 120 成就 / 4 组图鉴 / 3 级自动化，规模与分类自洽', () => {
+test('v0.82：8 渠道 / 120 成就 / 4 组图鉴 / 10 栋功能建筑，规模与分类自洽', () => {
   assert.equal(getSaleChannels().length, 8);
   assert.deepEqual(getSaleChannels().map(c => c.id),
     ['orders', 'stall', 'peddler', 'market', 'autoShelf', 'contract', 'auction', 'industrialPark']);
@@ -82,8 +88,18 @@ test('v0.80：8 渠道 / 120 成就 / 4 组图鉴 / 3 级自动化，规模与�
   for (const a of ach) counts[a.category] = (counts[a.category] || 0) + 1;
   assert.deepEqual(counts, { craft: 40, collect: 25, business: 25, prosperity: 20, social: 10 });
   assert.deepEqual(getCodexGroups().map(g => g.items.length), [10, 35, 11, 21]);
-  assert.equal(getAutomationLevels().length, 3);
-  assert.deepEqual(getAutomationLevels().map(a => a.unlockLevel), [15, 25, 40]);
+  // v0.82：功能建筑化——邮报亭 + 6 渠道建筑 + 繁华/成就/图鉴各一栋
+  const fbs = getFeatureBuildings();
+  assert.equal(fbs.length, 10);
+  assert.equal(new Set(fbs.map(b => b.id)).size, 10);
+  assert.deepEqual(fbs.filter(b => b.kind === 'channel').map(b => b.channelId),
+    ['peddler', 'market', 'contract', 'auction', 'autoShelf', 'industrialPark']);
+  assert.deepEqual(fbs.filter(b => b.kind !== 'channel').map(b => b.kind),
+    ['newspaper', 'prosperity', 'achievement', 'codex']);
+  assert.equal(getFeatureBuilding('fbPost').name, '邮报亭');
+  assert.equal(getChannelBuilding('auction').id, 'fbAuction');
+  assert.equal(getChannelBuilding('orders'), null, '订单板已是场景建筑，不重复建楼');
+  assert.ok(ach.every(a => a.stat !== 'automationTotal'), '自动化成就已移除');
 });
 
 // ============ 出售渠道 ============
@@ -136,12 +152,12 @@ test('v0.80：拍卖/产业园只收顶级品，建筑落地后解锁且倍率�
 
 // ============ 繁华度 ============
 
-test('v0.80：繁华度公式=建筑×2+装饰×1+设施×3+自动化×5+渠道×4', () => {
+test('v0.82：繁华度公式=建筑×2+装饰×1+设施×3+渠道×4（无自动化项）', () => {
   const g = freshGame();
   const base = g.getProsperityView();
-  assert.equal(base.parts.length, 5);
+  assert.equal(base.parts.length, 4);
   assert.equal(base.total, base.parts.reduce((s, p) => s + p.score, 0));
-  assert.equal(base.automation, 0);
+  assert.equal(base.automation, undefined, '繁华度不再暴露自动化字段');
 
   g.player.gold = 20000;
   g.player.totalExp = 50000; // 50 级，渠道按等级全开
@@ -177,7 +193,7 @@ test('v0.80：成就按统计进度领取，奖励只发一次并写入统计', 
   assert.match(g.claimAchievement(target.id).msg, /已领取/);
 });
 
-test('v0.80：图鉴发现全组后可领奖；自动化购买计入繁华度并持久化', () => {
+test('v0.80：图鉴发现全组后可领奖，成就与存档状态往返一致', () => {
   const g = freshGame();
   const crops = getCodexGroups().find(x => x.id === 'crop');
   for (const id of crops.items) g.discoverGood(id);
@@ -190,22 +206,12 @@ test('v0.80：图鉴发现全组后可领奖；自动化购买计入繁华度并
   assert.equal(g.player.gold, goldBefore + cropView.rewardGold);
   assert.equal(g.claimCodexGroup('crop').ok, false);
 
-  g.player.totalExp = 10000; // 15 级
-  g.player.gold = 10000;
-  const beforeProsperity = g.getProsperityView().total;
-  const beforeGold = g.player.gold;
-  assert.equal(g.upgradeAutomation('autoWater').ok, true);
-  assert.equal(g.player.gold, beforeGold - 1500);
-  assert.equal(g.getProsperityView().total, beforeProsperity + 5);
-  assert.equal(g.getAutomationViews().find(a => a.id === 'autoWater').owned, true);
-
   const craftAch = getAchievements().find(a => a.stat === 'craft:flour');
   g.bumpStat('craft:flour', 1);
   assert.equal(g.claimAchievement(craftAch.id).ok, true);
 
   g.save();
   const restored = new GameState().init();
-  assert.equal(restored.getAutomationViews().find(a => a.id === 'autoWater').owned, true);
   assert.equal(restored.getAchievementViews().find(a => a.stat === 'craft:flour').claimed, true);
   assert.equal(restored.getCodexViews().find(x => x.id === 'crop').claimed, true);
   assert.equal(restored.business.stats['channel:orders'] || 0, 0);
@@ -213,58 +219,79 @@ test('v0.80：图鉴发现全组后可领奖；自动化购买计入繁华度并
 
 test('v0.80：新增埋点进入白名单并可被本地队列记录', () => {
   Analytics.reset();
-  for (const event of ['channel_sell', 'achievement_claim', 'codex_claim', 'automation_upgrade']) {
+  for (const event of ['channel_sell', 'achievement_claim', 'codex_claim']) {
     assert.equal(Analytics.track(event, { note: 'v80' }), true, `${event} 应在白名单中`);
   }
+  assert.equal(Analytics.track('automation_upgrade', {}), false, '自动化埋点已随玩法移除');
   assert.deepEqual(Analytics.drain().map(e => e.event),
-    ['channel_sell', 'achievement_claim', 'codex_claim', 'automation_upgrade']);
+    ['channel_sell', 'achievement_claim', 'codex_claim']);
   Analytics.reset();
 });
 
 // ============ UI 路由 ============
 
-test('v0.80：左下角经营按钮 → 五标签面板 → 出售弹窗 → 快捷出售全链路', () => {
+test('v0.82：系统按钮仅商店/好友；10 栋功能建筑解锁态与点击路由全链路', () => {
   Analytics.reset();
   const h = harness();
-  const btn = h.ui._systemButtonRects.business;
-  assert.ok(btn, '经营按钮热区应注册');
-  const btnCfg = getGameConfig().layout.systemButtons.business;
-  assert.deepEqual([btnCfg.id, btnCfg.x, btnCfg.w, btnCfg.h], ['business', 240, 68, 72]);
+  assert.deepEqual(Object.keys(h.ui._systemButtonRects).sort(), ['friends', 'shop']);
+  assert.deepEqual(Object.keys(getGameConfig().layout.systemButtons).sort(), ['friends', 'shop']);
 
-  tap(h, btn);
-  h.redraw();
-  assert.equal(h.ui.panel, 'business');
-  assert.equal(h.ui.businessTab, 'channels');
-  assert.equal(Object.keys(h.ui._businessRects).filter(k => k.startsWith('tab:')).length, 5);
+  const fbs = h.ui._featureBuildingRects;
+  assert.equal(Object.keys(fbs).length, 10, '10 栋功能建筑均注册热区');
+  assert.equal(fbs.fbPost.unlocked, true, '邮报亭 1 级解锁');
+  assert.equal(fbs.fbProsperity.unlocked, true);
+  assert.equal(fbs.fbAchievement.unlocked, true);
+  assert.equal(fbs.fbCodex.unlocked, true);
+  assert.equal(fbs.fbPeddler.unlocked, false, '商贩车需 6 级');
+  assert.match(fbs.fbPeddler.reason, /6 级/);
 
-  tap(h, h.ui._businessRects['tab:achievements']);
-  h.redraw();
-  assert.equal(h.ui.businessTab, 'achievements');
+  // 未解锁建筑：点击只提示，不开面板
+  tapWorld(h, fbs.fbPeddler);
+  assert.equal(h.ui.panel, null);
+  assert.match(h.ui.toast.text, /6 级/);
+
+  // 三栋功能馆各自直开对应面板，且标签栏已移除
   const inModal = (rects) => Object.values(rects).every(r =>
     r.x >= h.ui._modalRect.x && r.x + r.w <= h.ui._modalRect.x + h.ui._modalRect.w
     && r.y >= h.ui._modalRect.y && r.y + r.h <= h.ui._modalRect.y + h.ui._modalRect.h);
-  assert.equal(inModal(h.ui._businessRects), true, '所有热区必须落在经营弹窗内');
+  tapWorld(h, fbs.fbProsperity);
+  assert.equal(h.ui.panel, 'business');
+  assert.equal(h.ui.businessTab, 'prosperity');
+  h.redraw();
+  assert.equal(Object.keys(h.ui._businessRects).filter(k => k.startsWith('tab:')).length, 0, '标签栏已移除');
+  assert.equal(inModal(h.ui._businessRects), true, '所有热区必须落在弹窗内');
+
+  h.ui.panel = null;
+  tapWorld(h, fbs.fbAchievement);
+  assert.equal(h.ui.businessTab, 'achievements');
+  h.redraw();
   assert.ok(Object.keys(h.ui._businessRects).some(k => k.startsWith('cat:')));
 
-  tap(h, h.ui._businessRects['tab:codex']);
-  h.redraw();
+  h.ui.panel = null;
+  tapWorld(h, fbs.fbCodex);
   assert.equal(h.ui.businessTab, 'codex');
+  h.redraw();
   assert.equal(Object.keys(h.ui._businessRects).filter(k => k.startsWith('codex:')).length, 4);
 
-  tap(h, h.ui._businessRects['tab:automation']);
+  // 渠道建筑：等级达标但缺建筑时仍灰显，落地拍卖行后解锁并直出售卖弹窗
+  h.ui.panel = null;
+  h.state.player.totalExp = 50000;
+  h.state.player.gold = 20000;
   h.redraw();
-  assert.equal(h.ui.businessTab, 'automation');
-  assert.equal(Object.keys(h.ui._businessRects).filter(k => k.startsWith('auto:')).length, 0, '1 级时自动化全灰显');
+  assert.equal(h.ui._featureBuildingRects.fbAuction.unlocked, false);
+  assert.match(h.ui._featureBuildingRects.fbAuction.reason, /拍卖行/);
+  assert.equal(h.state.placeBuilding('auctionHouse', 220, 300).ok, true);
+  h.redraw();
+  assert.equal(h.ui._featureBuildingRects.fbAuction.unlocked, true);
 
-  tap(h, h.ui._businessRects['tab:channels']);
-  h.redraw();
-  tap(h, h.ui._businessRects['sell:orders']);
+  tapWorld(h, h.ui._featureBuildingRects.fbAuction);
   assert.equal(h.ui.panel, 'businessSell');
-  h.state.player.addGood('wheat', 3);
+  assert.equal(h.ui.businessSellChannel, 'auction');
+  h.state.player.addGood('latte', 1);
   h.redraw();
   const goldBefore = h.state.player.gold;
-  assert.ok(h.ui._businessSellRects.wheat, '库存小麦应出现在出售列表');
-  tap(h, h.ui._businessSellRects.wheat);
-  assert.equal(h.state.player.gold, goldBefore + 3);
+  assert.ok(h.ui._businessSellRects.latte, '顶级品拿铁应出现在出售列表');
+  tap(h, h.ui._businessSellRects.latte);
+  assert.equal(h.state.player.gold, goldBefore + Math.round(1680 * 1.75));
   Analytics.reset();
 });

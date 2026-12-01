@@ -27,7 +27,6 @@ export const ANALYTICS_EVENTS = Object.freeze([
   'channel_sell',
   'achievement_claim',
   'codex_claim',
-  'automation_upgrade',
 ]);
 const EVENT_SET = new Set(ANALYTICS_EVENTS);
 

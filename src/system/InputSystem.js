@@ -978,12 +978,6 @@ class InputSystem {
       for (const [key, rect] of Object.entries(rects)) {
         if (!pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) continue;
         let result = null;
-        if (key.startsWith('tab:')) {
-          ui.businessTab = key.slice(4);
-          ui.businessAchPage = 0;
-          ui.businessCodexPage = 0;
-          return;
-        }
         if (key.startsWith('cat:')) {
           ui.businessAchCategory = key.slice(4) === 'all' ? null : key.slice(4);
           ui.businessAchPage = 0;
@@ -996,7 +990,6 @@ class InputSystem {
         if (key.startsWith('codexClaim:')) result = state.claimCodexGroup(key.slice(11));
         else if (key.startsWith('codex:')) { ui.businessCodexGroup = key.slice(6); ui.businessCodexPage = 0; return; }
         else if (key.startsWith('claim:')) result = state.claimAchievement(key.slice(6));
-        else if (key.startsWith('auto:')) result = state.upgradeAutomation(key.slice(5));
         else if (key.startsWith('sell:')) {
           if (!rect.available) { ui.toast = { text: '该渠道暂不可用', remaining: 2 }; return; }
           ui.businessSellChannel = key.slice(5);
@@ -1048,27 +1041,37 @@ class InputSystem {
       state.refreshFriends();
       return;
     }
-    // v0.59：邮报入口——每次打开都重新随机整理，异步结果由渲染循环刷新
-    const newspaperBtn = ui._systemButtonRects?.newspaper;
-    if (newspaperBtn && pointInRect(dx, dy, newspaperBtn.x, newspaperBtn.y, newspaperBtn.w, newspaperBtn.h)) {
-      if (!state.isSystemUnlocked('newspaper')) {
-        this._notifyLockedSystem('newspaper');
+    // v0.82 功能建筑：邮报/6 渠道/繁华/成就/图鉴全部由场景建筑进入（左下角不再有对应按钮）
+    const wFeature = this._worldAt(dx, dy);
+    for (const rect of Object.values(ui._featureBuildingRects || {})) {
+      if (!pointInRect(wFeature.x, wFeature.y, rect.x, rect.y, rect.w, rect.h)) continue;
+      if (!rect.unlocked) {
+        ui.toast = { text: rect.reason || '尚未解锁', remaining: 2 };
         return;
       }
       ui._shopReturnPanel = null;
-      ui.newspaperPage = 0;
-      ui.panel = 'newspaper';
-      state.refreshNewspaper();
-      return;
-    }
-    // v0.80：经营入口——出售渠道 / 繁华度 / 成就 / 图鉴 / 自动化
-    const businessBtn = ui._systemButtonRects?.business;
-    if (businessBtn && pointInRect(dx, dy, businessBtn.x, businessBtn.y, businessBtn.w, businessBtn.h)) {
-      ui._shopReturnPanel = null;
-      ui.businessTab = 'channels';
+      if (rect.kind === 'newspaper') {
+        if (!state.isSystemUnlocked('newspaper')) { this._notifyLockedSystem('newspaper'); return; }
+        ui.newspaperPage = 0;
+        ui.panel = 'newspaper';
+        state.refreshNewspaper();
+        return;
+      }
+      if (rect.kind === 'channel') {
+        const v = state.getBusinessViews().find(x => x.id === rect.channelId);
+        if (!v || !v.available) {
+          ui.toast = { text: v?.reason || '渠道暂不可用', remaining: 2 };
+          return;
+        }
+        ui.businessSellChannel = rect.channelId;
+        ui.businessSellPage = 0;
+        ui.panel = 'businessSell';
+        return;
+      }
+      // 建筑 kind → 面板类型（成就馆用单数命名，面板沿用复数键）
+      ui.businessTab = rect.kind === 'achievement' ? 'achievements' : rect.kind;
       ui.businessAchPage = 0;
       ui.businessCodexPage = 0;
-      ui.businessSellPage = 0;
       ui.panel = 'business';
       return;
     }

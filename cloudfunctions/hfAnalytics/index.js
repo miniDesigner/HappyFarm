@@ -35,7 +35,6 @@ const WHITELIST = new Set([
   'channel_sell',
   'achievement_claim',
   'codex_claim',
-  'automation_upgrade',
 ]);
 
 const PRIVATE_KEYS = new Set([

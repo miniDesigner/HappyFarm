@@ -150,8 +150,9 @@ test('默认深度队列只包含住房 / 粮仓 / 仓库 / 订单 / 摊位 / �
   // Demo 的 3 个清障障碍仍不入队（走 expandLand 一次性清理，不单独绘制）。
   const longTermCount = h.state.getRemainingLongTermObstacles().length;
 
-  assert.equal(queue.length, 1 + 4 + h.state.tiles.length + longTermCount,
-    `队列应为 1住房 + 4默认入口（含摊位）+ ${h.state.tiles.length}地块 + ${longTermCount}长线障碍`);
+  // v0.82：新增 10 栋功能建筑（邮报/6 渠道/繁华/成就/图鉴）
+  assert.equal(queue.length, 1 + 4 + 10 + h.state.tiles.length + longTermCount,
+    `队列应为 1住房 + 4默认入口 + 10功能建筑 + ${h.state.tiles.length}地块 + ${longTermCount}长线障碍`);
   assert.ok(depths.includes(props.house.cy), '住房入队');
   for (const p of [props.granary, props.barn, props.orderBoard, props.stall]) {
     assert.ok(depths.includes(p.cy), `${p.id} 入队`);

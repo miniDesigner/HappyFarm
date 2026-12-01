@@ -3,7 +3,7 @@
  *
  * 覆盖：配置与等级门槛来源、云端/本地邮报的等级过滤与 40 条整理、
  *       本地兜底农场快照可直接参观、邮报不污染好友列表与存档、
- *       左下角邮报入口 → 分页浏览 → 点条目参观并定位摊位的完整链路。
+ *       v0.82 场景邮报亭 → 分页浏览 → 点条目参观并定位摊位的完整链路。
  */
 
 import test from 'node:test';
@@ -15,7 +15,7 @@ import InputSystem from '../src/system/InputSystem.js';
 import SaveSystem from '../src/system/SaveSystem.js';
 import FriendService from '../src/services/FriendService.js';
 import {
-  getGameConfig, getNewspaperConfig, getGoodUnlockLevel, getUnlocks,
+  getGameConfig, getNewspaperConfig, getGoodUnlockLevel, getUnlocks, getFeatureBuilding,
 } from '../src/data/ConfigLoader.js';
 
 const SAVE_KEY = 'happyfarm_save_v1';
@@ -68,10 +68,13 @@ function makeHarness() {
 
 // ============ 配置与等级口径 ============
 
-test('v0.59：邮报配置 40 条 / 每页 8 条，系统按钮与功能解锁均为 1 级', () => {
+test('v0.82：邮报配置 40 条 / 每页 8 条，入口改为场景邮报亭（1 级解锁）', () => {
   assert.deepEqual(getNewspaperConfig(), { count: 40, pageSize: 8, action: 'newspaper' });
-  const btn = getGameConfig().layout.systemButtons.newspaper;
-  assert.deepEqual({ x: btn.x, y: btn.y, w: btn.w, h: btn.h }, { x: 164, y: 608, w: 68, h: 72 });
+  assert.equal(getGameConfig().layout.systemButtons.newspaper, undefined, '左下角不再有邮报按钮');
+  const post = getFeatureBuilding('fbPost');
+  assert.ok(post, '邮报亭建筑配置存在');
+  assert.equal(post.kind, 'newspaper');
+  assert.equal(post.unlockLevel, 1);
   assert.equal(getUnlocks().systems.newspaper.level, 1);
 });
 
@@ -170,11 +173,12 @@ test('高等级玩家可看到高等级道具（胡萝卜蛋糕 / 羊毛）', as
 
 // ============ 参观链路 ============
 
-test('完整链路：邮报按钮 → 分页 → 点条目 → 整屏参观对应玩家农场并定位摊位', async () => {
+test('完整链路：场景邮报亭 → 分页 → 点条目 → 整屏参观对应玩家农场并定位摊位', async () => {
   const h = makeHarness();
-  const btn = h.ui._systemButtonRects.newspaper;
-  assert.ok(btn, '左下角邮报按钮注册热区');
-  h.input.handleTap(btn.x + 10, btn.y + 10);
+  const post = h.ui._featureBuildingRects.fbPost;
+  assert.ok(post, '场景邮报亭注册热区');
+  const p = h.renderer.worldToDesign(post.x + post.w / 2, post.y + post.h / 2);
+  h.input.handleTap(p.x, p.y);
   assert.equal(h.ui.panel, 'newspaper');
   await tick(); await tick();
   h.redraw();

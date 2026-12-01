@@ -2,7 +2,8 @@
  * v0.80 长线内容配置表（v0.72 §5/§6/§9 落地）
  *
  * 与 configs.js / expansion.js 一样是纯数据模块：业务代码只读，不在此写逻辑判断。
- * 内容：8 出售渠道 / 繁华度公式与分级 / 120 成就 / 4 组图鉴 / 3 级自动化。
+ * 内容：8 出售渠道 / 繁华度公式与分级 / 120 成就 / 4 组图鉴。
+ * v0.82：自动化玩法整体移除，功能改由场景实体建筑承担（见 featureBuildings.js）。
  */
 
 import { CROPS, RECIPES, SHOP_ITEMS } from './configs.js';
@@ -29,7 +30,7 @@ export const SALE_CHANNELS = [
 
 /** v0.72 §6.2 繁华度公式权重与分级称号 */
 export const PROSPERITY_CONFIG = {
-  weights: { building: 2, decoration: 1, facility: 3, automation: 5, channel: 4 },
+  weights: { building: 2, decoration: 1, facility: 3, channel: 4 },
   tiers: [
     { min: 0, title: '破败农场', color: '#9B8A72' },
     { min: 10, title: '整洁农庄', color: '#5BA838' },
@@ -38,16 +39,6 @@ export const PROSPERITY_CONFIG = {
     { min: 70, title: '传奇田园', color: '#8A6408' },
   ],
 };
-
-/** v0.72 §9.3 自动化等级（计入繁华度 ×5） */
-export const AUTOMATION_LEVELS = [
-  { id: 'autoWater', name: '自动浇灌', icon: '💧', unlockLevel: 15, gold: 1500, exp: 100,
-    desc: '作物免照料，不再出现干旱/缺肥/虫害' },
-  { id: 'autoCraft', name: '自动加工', icon: '⚙️', unlockLevel: 25, gold: 3000, exp: 200,
-    desc: '加工坊队列完成后自动续产下一项' },
-  { id: 'autoSell', name: '自动出售', icon: '🛒', unlockLevel: 40, gold: 6000, exp: 300,
-    desc: '自动货架与供货合同每日自动结算' },
-];
 
 /** 加工链定义（图鉴按链组织；top 为该链顶级品） */
 export const PROCESS_CHAINS = [
@@ -101,13 +92,13 @@ for (const [stat, target, name] of [
   ['channelCount', 20, '多渠道经营'], ['channelCount', 100, '出售百次'],
   ['goldEarned', 1000, '千金小成'], ['goldEarned', 20000, '富甲一方'],
 ]) add('business', name, stat, target, `经营目标：${stat} 达到 ${target}`);
-// 繁华建设 20：繁华度/建筑/装饰/自动化/设施/仓储/耕地
+// 繁华建设 20：繁华度/建筑/装饰/渠道/设施/仓储/耕地
 for (const [target, name] of [[10, '初具规模'], [25, '兴旺农庄'], [45, '繁荣庄园'], [70, '传奇田园'], [100, '满城繁华']]) {
   add('prosperity', name, 'prosperity', target, `繁华度达到 ${target}`);
 }
 for (const target of [5, 10, 15, 20]) add('prosperity', `建筑${target}座`, 'buildingCount', target, `拥有 ${target} 座建筑`);
 for (const target of [5, 20, 50]) add('prosperity', `装饰${target}件`, 'decorationCount', target, `摆放 ${target} 件装饰`);
-for (const target of [1, 2, 3]) add('prosperity', `自动化${target}级`, 'automationTotal', target, `升级 ${target} 项自动化`);
+for (const target of [2, 3, 4]) add('prosperity', `渠道${target}处`, 'channelUnlocked', target, `解锁 ${target} 个出售渠道`);
 for (const target of [3, 6]) add('prosperity', `设施${target}座`, 'facilityCount', target, `运转中设施 ${target} 座`);
 for (const target of [3, 5]) add('prosperity', `仓储Lv${target}`, 'storageLevel', target, '粮仓或仓库升到指定等级');
 add('prosperity', '十块耕地', 'tileCount', 10, '拥有 10 块耕地');

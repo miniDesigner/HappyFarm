@@ -15,6 +15,7 @@ import {
   getGameConfig, getCrop, getCrops, getGood, getRecipes, getAnimals, getAnimal, getDemoSteps,
   getBuildingCategories, getBuildingCategory, isUnlocked, getUnlockLevel,
   getPlacementConfig, getShopItem, getStallSlotConfig, getStallItemConfig, getMoruoMessageConfig,
+  getFeatureBuildings,
 } from '../data/ConfigLoader.js';
 import {
   fillRoundRect, strokeRoundRect, fillCircle, drawText, drawTextOutlined,
@@ -28,7 +29,7 @@ import {
   drawSceneBackground, getSceneArtObjects, drawClearableObstacles,
   drawArtBarn, drawArtGranary, drawArtWorkshop, drawArtHouse,
   drawArtOrderBoard, drawArtLiveStock, drawArtShopItem, drawArtPen, drawArtStall, penAnimalOffset,
-  SCENE_SHOW,
+  drawArtFeatureBuilding, SCENE_SHOW,
 } from '../utils/sceneArt.js';
 
 // 设计分辨率
@@ -334,7 +335,7 @@ class RenderSystem {
   }
 
   /**
-   * 左下角系统按钮：商店（v0.8）。
+   * 左下角系统按钮：商店 + 好友（v0.82 起只保留这两个）。
    * 固定在视口，不随相机移动、不占用场景与放置判定；热区注册在 _systemButtonRects（屏幕设计坐标）。
    * 放置/重摆时隐藏，避免与落点操作和取消胶囊互相干扰。
    */
@@ -345,8 +346,7 @@ class RenderSystem {
     const defs = {
       shop: { icon: '🛒', label: '商店', stroke: '#3E8ECC', color: '#2C5F86' },
       friends: { icon: '👥', label: '好友', stroke: '#4E9E68', color: '#2E6B45' },
-      newspaper: { icon: '🗞️', label: '邮报', stroke: '#C78B3D', color: '#8A5B21' },
-      business: { icon: '🏆', label: '经营', stroke: '#8A6408', color: '#6E4E08' },
+      // v0.82：邮报/经营已实体化为场景建筑，系统按钮只留商店与好友
     };
     ui._systemButtonRects = {};
     if (ui.placement || ui._reposition) return;
@@ -449,7 +449,8 @@ class RenderSystem {
     this._drawObstacles(ctx, state, ui, queue);       // v0.22：未清理的树/石障碍（Demo 通路）
     this._drawLongTermObstacles(ctx, state, ui, queue); // v0.78 P0-B：长线障碍 110 个
     this._drawFarm(ctx, state, ui, queue);            // 玩法地块（覆盖定稿核心农田位置）
-    this._drawSceneProps(ctx, state, ui, queue);      // 粮仓/仓库/加工坊/订单板入口
+    this._drawSceneProps(ctx, state, ui, queue);      // 粮仓/仓库/订单板入口
+    this._drawFeatureBuildings(ctx, state, ui, queue); // v0.82：邮报/渠道/繁华/成就/图鉴建筑
     this._drawPlacedBuildings(ctx, state, ui, queue); // 商店购买的建筑（可长按重摆）
     // 稳定排序：同深度保持添加顺序（定稿稿原有叠放次序）
     return queue.sort((a, b) => a.depth - b.depth);
@@ -720,6 +721,50 @@ class RenderSystem {
 
     // v0.8：商店已移出场景，改为左下角固定系统按钮（见 _drawSystemButtons）
     // v0.53：养殖舍不再预置在场景里；STEP5 由商店购买后作为已放置建筑出现
+  }
+
+  /**
+   * v0.82：功能建筑绘制与热区注册。
+   * 遵循「功能归建筑」铁律：邮报、6 个新出售渠道、繁华、成就、图鉴各一栋实体建筑。
+   * 热区始终注册；未解锁时灰暗 + 锁标，点击给门槛提示；解锁后彩色 + 运转光点。
+   * 渠道建筑的解锁态直接复用 getBusinessViews() 的口径，避免两套门槛。
+   */
+  _drawFeatureBuildings(ctx, state, ui, queue) {
+    ui._featureBuildingRects = {};
+    const wc = getGameConfig().world;
+    const ax = (wx) => wx + (wc.viewOriginX ?? 667);
+    const ay = (wy) => wy + (wc.viewOriginY ?? 384);
+    const t = ui?.time || 0;
+    const channelViews = typeof state.getBusinessViews === 'function' ? state.getBusinessViews() : [];
+    for (const b of getFeatureBuildings()) {
+      let unlocked = state.player.level >= b.unlockLevel;
+      let reason = unlocked ? '' : `需 ${b.unlockLevel} 级`;
+      if (b.kind === 'channel') {
+        const v = channelViews.find(x => x.id === b.channelId);
+        if (v) {
+          // 等级与建筑双门槛决定建筑外观；每日/每周次数用尽只影响点击出售，不把建筑变回未解锁
+          const needBuilding = /需建造/.test(v.reason || '');
+          unlocked = v.unlocked && !needBuilding;
+          reason = !v.unlocked ? `需 ${b.unlockLevel} 级` : (needBuilding ? v.reason : '');
+        }
+      }
+      const rect = {
+        x: b.cx - b.w / 2, y: b.cy - b.h / 2, w: b.w, h: b.h,
+        id: b.id, kind: b.kind, channelId: b.channelId || null, unlocked, reason,
+      };
+      ui._featureBuildingRects[b.id] = rect;
+      queue.push({
+        depth: b.cy,
+        draw: (c) => {
+          drawArtFeatureBuilding(c, ax(b.cx), ay(b.cy + 16), b, unlocked, t);
+          // 二字简称 + 窄标签（36px）：10 栋并列不重叠，也不压到下一排建筑
+          const label = b.short || b.name;
+          fillRoundRect(c, b.cx - 18, b.cy, 36, 16, 8, 'rgba(60,40,20,0.82)');
+          strokeRoundRect(c, b.cx - 18, b.cy, 36, 16, 8, 'rgba(255,235,190,0.55)', 1);
+          drawText(c, label, b.cx, b.cy + 8, { size: 10, color: '#FFF6E0', weight: 'bold' });
+        },
+      });
+    }
   }
 
   /**
@@ -2323,30 +2368,20 @@ class RenderSystem {
       size: 10, color: colors.textLight, align: 'right',
     });
 
-    const tabs = [
-      { id: 'channels', name: '出售' },
-      { id: 'prosperity', name: '繁华' },
-      { id: 'achievements', name: '成就' },
-      { id: 'codex', name: '图鉴' },
-      { id: 'automation', name: '自动化' },
-    ];
-    const tab = tabs.some(t => t.id === ui.businessTab) ? ui.businessTab : 'channels';
+    // v0.82：标签栏整体移除——四栋场景建筑各自直接打开对应面板。
+    // ui.businessTab 只作面板类型（channels / prosperity / achievements / codex），不再可点击切换。
+    const tabNames = { channels: '出售渠道', prosperity: '农场繁华', achievements: '成就殿堂', codex: '田间图鉴' };
+    const tab = tabNames[ui.businessTab] ? ui.businessTab : 'channels';
     ui.businessTab = tab;
-    tabs.forEach((t, i) => {
-      const x = px + 12 + i * 72, y = py + 100, w = 68, h = 40;
-      const active = t.id === tab;
-      fillRoundRect(ctx, x, y, w, h, 10, active ? '#2E7A3B' : '#EFE4CC');
-      drawText(ctx, t.name, x + w / 2, y + h / 2, {
-        size: 12, color: active ? '#FFFFFF' : colors.textLight, weight: 'bold',
-      });
-      ui._businessRects[`tab:${t.id}`] = { x, y, w, h };
+    fillRoundRect(ctx, px + 12, py + 100, pw - 24, 38, 10, '#EFE4CC');
+    drawText(ctx, `🏛️ ${tabNames[tab]} · 由场景建筑进入`, px + pw / 2, py + 119, {
+      size: 12, color: colors.text, weight: 'bold',
     });
 
     if (tab === 'channels') this._drawBusinessChannels(ctx, state, ui, px, py + 150, pw);
     else if (tab === 'prosperity') this._drawBusinessProsperity(ctx, state, ui, px, py + 150, pw);
     else if (tab === 'achievements') this._drawBusinessAchievements(ctx, state, ui, px, py + 150, pw);
     else if (tab === 'codex') this._drawBusinessCodex(ctx, state, ui, px, py + 150, pw);
-    else this._drawBusinessAutomation(ctx, state, ui, px, py + 150, pw);
   }
 
   /** 出售渠道：8 条渠道的等级/建筑/限额状态与「出售」入口 */
@@ -2390,7 +2425,7 @@ class RenderSystem {
         size: 12, color: colors.rewardText, align: 'right',
       });
     });
-    drawText(ctx, '建筑+装饰+运转设施+自动化+渠道，满 70 进入传奇田园',
+    drawText(ctx, '建筑+装饰+运转设施+渠道，满 70 进入传奇田园',
       px + pw / 2, top + 36 + 5 * 60 + 18, { size: 9, color: colors.textLight });
   }
 
@@ -2490,34 +2525,6 @@ class RenderSystem {
     drawText(ctx, '上一页', px + 62, pagerY + 20, { size: 11, color: '#FFFFFF', weight: 'bold' });
     fillRoundRect(ctx, px + pw - 100, pagerY, 76, 40, 9, page < maxPage ? '#8AA46B' : '#D2CCC0');
     drawText(ctx, '下一页', px + pw - 62, pagerY + 20, { size: 11, color: '#FFFFFF', weight: 'bold' });
-  }
-
-  /** 自动化：买断式升级，直接计入繁华度 */
-  _drawBusinessAutomation(ctx, state, ui, px, top, pw) {
-    const colors = getGameConfig().colors;
-    const views = state.getAutomationViews();
-    views.forEach((a, i) => {
-      const y = top + i * 78;
-      fillRoundRect(ctx, px + 12, y, pw - 24, 70, 10, a.owned ? '#E7F2DA' : '#FFF6E2');
-      strokeRoundRect(ctx, px + 12, y, pw - 24, 70, 10, a.owned ? '#5BA838' : '#E0B96A', 1.2);
-      drawText(ctx, a.icon, px + 32, y + 24, { size: 21 });
-      drawText(ctx, a.name, px + 56, y + 19, { size: 13, color: colors.text, weight: 'bold', align: 'left' });
-      drawText(ctx, a.desc, px + 56, y + 39, { size: 9, color: colors.textLight, align: 'left' });
-      drawText(ctx, a.owned ? '已启用 · 繁华度 +5' : `${a.gold}金 · ${a.exp}经验`, px + 56, y + 57, {
-        size: 10, color: colors.rewardText, align: 'left',
-      });
-      if (!a.owned) {
-        const bx = px + pw - 90, bw = 70;
-        const ok = !a.reason;
-        fillRoundRect(ctx, bx, y + 18, bw, 36, 9, ok ? '#2E7A3B' : '#7A6A50');
-        drawText(ctx, ok ? '启用' : a.reason, bx + bw / 2, y + 36, {
-          size: 10, color: '#FFFFFF', weight: 'bold',
-        });
-        if (ok) ui._businessRects[`auto:${a.id}`] = { x: bx, y: y + 14, w: bw, h: 44 };
-      }
-    });
-    drawText(ctx, '自动化等级越高，农场越像「自己运转」的传奇田园',
-      px + pw / 2, top + 250, { size: 10, color: colors.textLight });
   }
 
   /** 渠道出售二级面板：列出玩家库存并给出快捷出售按钮 */

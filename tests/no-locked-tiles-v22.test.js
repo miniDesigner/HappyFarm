@@ -145,7 +145,8 @@ test('渲染不再绘制荒地锁标，未清理障碍可清理后消失', () =>
 
   renderer.render(g, ui);
   const texts1 = ctx.__calls.filter(c => c.fn === 'fillText').map(c => String(c.args[0]));
-  assert.ok(!texts1.some(t => t.includes('🔒')), '不应绘制锁标');
+  // v0.82：荒地锁标仍不绘制；仅功能建筑允许「🔒 建筑名」未解锁表现（固定 10 栋）
+  assert.ok(!texts1.some(t => t.includes('荒地') || t.includes('荒田')), '不应绘制荒地锁标');
   assert.ok(texts1.filter(t => t === '可清理').length === 3, '3 处障碍都应挂可清理标');
 
   g.player.gold = 1000;

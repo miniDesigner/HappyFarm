@@ -52,7 +52,9 @@ test('STEP1：开局 4 块成熟麦田 + 固定鸡蛋订单；STEP2 播种后升
   const ui = { panel: null, fx: [], time: 0, toast: null };
   new RenderSystem(makeCtx(), 400, 720).render(g, ui);
   assert.deepEqual(Object.keys(ui._bottomRects).sort(), ['granary', 'inventory', 'orders', 'stall']);
-  assert.ok(ui._systemButtonRects.shop && ui._systemButtonRects.friends && ui._systemButtonRects.newspaper);
+  // v0.82：系统按钮只保留商店与好友；邮报/经营已归入场景功能建筑
+  assert.deepEqual(Object.keys(ui._systemButtonRects).sort(), ['friends', 'shop']);
+  assert.equal(Object.keys(ui._featureBuildingRects).length, 10, '10 栋功能建筑均注册热区');
 
   for (let i = 0; i < 4; i += 1) assert.equal(g.harvest(i).ok, true);
   assert.equal(g.getDemoView().step, 2);
