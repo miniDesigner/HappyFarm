@@ -38,12 +38,32 @@ let enabledOverride = null; // 测试/设置用运行时开关，null 表示跟�
 let uploaded = 0;
 let dropped = 0;
 let rejected = 0;
+let _cloudInited = false;
 
 function cfg() { return getAnalyticsConfig(); }
 
 /** 是否具备 wx 云调用能力 */
 function hasCloudApi() {
   return typeof wx !== 'undefined' && !!wx.cloud && typeof wx.cloud.callFunction === 'function';
+}
+
+/**
+ * v0.78 云函数骨架：幂等初始化。
+ * FriendService 只在首次好友调用时 init cloud；若玩家先触发埋点满批上报，
+ * cloud 尚未 init 会导致上报静默失败。这里复用 social.cloud.env 自行初始化一次。
+ */
+function ensureCloud() {
+  if (_cloudInited) return true;
+  if (!hasCloudApi()) return false;
+  const env = getSocialConfig().cloud?.env;
+  if (!env) return false;
+  try {
+    wx.cloud.init({ env, traceUser: true });
+    _cloudInited = true;
+    return true;
+  } catch (err) {
+    return false;
+  }
 }
 
 /** 是否具备云上报条件：统计开关 + 云开关 + 环境 ID + API 四者齐全 */
@@ -120,6 +140,7 @@ export function track(event, payload = {}) {
 export function flush() {
   clearTimer();
   if (!canUpload() || queue.length === 0) return false;
+  if (!ensureCloud()) return false; // 初始化失败时保留队列，不丢事件
   const batch = queue.splice(0, queue.length);
   const name = cfg().functionName || 'hfAnalytics';
   try {
@@ -149,6 +170,7 @@ export function reset() {
   uploaded = 0;
   dropped = 0;
   rejected = 0;
+  _cloudInited = false;
 }
 
 /** 只读诊断信息，供设置面板 / 测试 / 交付文档核对当前上报模式 */
@@ -159,6 +181,7 @@ export function getStatus() {
     enabled: isEnabled(),
     mode: !isEnabled() ? 'off' : canUpload() ? 'cloud' : 'local',
     cloudApi: hasCloudApi(),
+    initialized: _cloudInited,
     socialCloudEnabled: !!s.cloud?.enabled,
     env: s.cloud?.env || '',
     functionName: c.functionName || 'hfAnalytics',

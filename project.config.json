@@ -1,5 +1,6 @@
 {
   "appid": "wx8785139846ff13f7",
+  "cloudfunctionRoot": "cloudfunctions/",
   "projectname": "happfarm-demo",
   "compileType": "game",
   "setting": {

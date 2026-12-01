@@ -1,0 +1,9 @@
+{
+  "name": "hfAnalytics",
+  "version": "1.0.0",
+  "description": "欢乐农场：后台统计埋点落库云函数",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "latest"
+  }
+}

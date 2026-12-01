@@ -110,6 +110,7 @@ test('P1：wx 云可用时按 action=track 批量上报；云函数异常静默�
   const saved = { enabled: cloudCfg.enabled, env: cloudCfg.env };
   globalThis.wx = {
     cloud: {
+      init: () => {}, // v0.78 云函数骨架：AnalyticsService 上报前会幂等 init
       callFunction: (arg) => {
         calls.push(arg);
         return Promise.reject(new Error('hfAnalytics 未部署'));
