@@ -78,6 +78,10 @@
       {
         "value": "overview.md",
         "type": "file"
+      },
+      {
+        "value": "cloudfunctions",
+        "type": "folder"
       }
     ],
     "include": []

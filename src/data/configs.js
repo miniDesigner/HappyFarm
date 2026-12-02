@@ -318,15 +318,16 @@ export const GAME = {
     maxQueue: 200,         // 队列上限，超出丢最旧，避免长会话无限增长
   },
   /**
-   * v0.54 社交系统：好友 + 摊位（参考卡通农场 / QQ 农场）
-   * cloud.enabled=false 或未填 env 时自动降级为本地模式，只保留系统好友摩若；
-   * 真机接入只需：填 env → 部署 hfSocial 云函数 → enabled=true。
-   * 云函数统一入口约定 data.action：list | visit | purchase | invite
+   * v0.86 社交 + 云端接入：好友 / 摊位 / 邮报 / 登录 / 埋点统一走云开发。
+   * env 留空 = 使用微信开发者工具当前选中的默认环境（wx.cloud.init 不传 env），
+   * 切换环境只需在 IDE 点选，不用改代码或重新上传。
+   * cloud.enabled=false 时全部降级本地（摩若 + 模拟邮报），游戏照常可玩。
+   * 云函数：hfLogin（登录身份） / hfSocial（好友邮报） / hfAnalytics（埋点）。
    */
   social: {
     cloud: {
-      enabled: false,
-      env: '',            // 微信云开发环境 ID
+      enabled: true,
+      env: '',            // 留空 = IDE 默认环境；写死 envId 则仅在该环境生效
       functionName: 'hfSocial',
     },
     dailyBuyLimit: 5,     // 每日从好友摊位购买次数上限（次日重置）

@@ -39,3 +39,35 @@
 - 测试：`tests/feature-building-locked.test.js`、`tests/shop-persistent-drawer.test.js`、`tests/iso25d-art.test.js`
 - 截图：`.playwright-cli/v83-locked-peddler.png`、`.playwright-cli/v85-iso25d-scene.png`
 - 备份：`.backup/locked-building-panel-*`、`shop-drag-reopen-*`、`iso25d-unify-*`
+
+## 补充审查：界面信息重复（v0.85，2026-12-01）
+
+- 审查 21 个面板 + 顶部栏 + Demo 条 + 场景标签，发现 12 项重复/噪声：P0 五项、P1 五项、P2 两项。
+- 重点：商店抽屉与玩家卡复刻顶部等级/金币；繁华面板同一指标出现三次且带「由场景建筑进入」开发口吻；经营面板「出售渠道」页不可达且与渠道建筑重复。
+- 本次仅审查不改代码。报告已按界面逐屏重排（全局层 + 屏 2~14，每屏：现状信息 → 重复项 → 去重后目标布局 → 落地行号），行动项按屏聚合。
+- 二次补审全量 44 个绘制方法，新增锁定面板（标题与内容两名、当前等级重复、循环引导）、放置双份提示、摊位/饲料厂/欢迎面板重复项。见 `docs/archive/界面信息重复审查报告_2026-12-01.md`。
+
+## art 目录整理（2026-12-01）
+
+- `docs/art` 各目录只保留最终设计内容：ui 198→3、scene 6→3、brand 4→3、根目录 5→0；204 个旧稿移入 `docs/art/archive/` 对应子目录。
+- 同步修正全部 Markdown 引用路径，538 处引用 0 断链；全量测试 435/435 未受影响。
+- 备份 `.backup/art-organization-20261201-211430/`；详见 `docs/archive/art目录整理报告_2026-12-01.md`。
+
+## design 目录整理（2026-12-01）
+
+- `docs/design` 外层只保留 3 份最终设计文档：GDD 主文档 + 半年内容 v72 + 场景扩建 v75；旧版 v71 / v73 / v74 移入新建的 `docs/design/archive/`。
+- 移动前先查引用、移动后修正 6 份文档路径；全仓 44 处设计文档引用 0 断链；全量测试 435/435 未受影响。
+- 备份 `.backup/design-archive-20261201-211922/`；详见 `docs/archive/design目录整理报告_2026-12-01.md`。
+
+## 微信云开发接通（v0.86，2026-12-02）
+
+- 新增 `hfLogin` 云函数 + `AuthService`：微信登录走 IDE 默认环境（`wx.cloud.init` 不传 env），openid 由云函数服务端上下文获取，本地缓存 24h，失败自动降级本地身份。
+- `Game.start()` 异步登录不阻塞首帧；好友/邮报/埋点均去掉 env 硬条件，云端开关已打开。
+- 全量测试 **445/445**（新增 9 条登录链路专项 + 1 条建集合契约）。
+
+## IDE 直接操作完成（2026-12-02 18:00）
+
+- 通过微信开发者工具 CLI 直接操作：`cloud env list` 确认环境 `cloud1-d8guinq4qcc68455a` 可用；`cloud functions deploy --remote-npm-install` 部署 `hfLogin`/`hfSocial`/`hfAnalytics`，云端控制台三函数均显示「已部署」（Nodejs16.13）。
+- `hfLogin` 新增 `init` action + `login` 时自动建集合（幂等）；IDE 调试器 Console 调 `hfLogin.init` 返回 `ok:true` + 5 集合名，集合建成。
+- `project.config.json → packOptions.ignore` 加入 `cloudfunctions/`，消除云函数 js 被打进小程序的警告；IDE 重编译后 Console 无 `[AuthService]` 云调用报错。
+- 详见 `docs/archive/微信云开发接通指南_2026-12-02.md`（已更新为接通实录）。**上线前** `hfSocial.purchase` 仍需改服务端双向事务结算。

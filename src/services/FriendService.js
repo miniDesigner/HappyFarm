@@ -23,26 +23,30 @@ import {
 let _cloudTried = false;
 let _cloudReady = false;
 
-/** v0.78 P1：云端接入诊断——方便真机联调时一眼看出到底缺哪一环 */
+/**
+ * v0.86：云端接入诊断。env 留空 = 使用 IDE 当前选中的默认云环境（wx.cloud.init 不传 env），
+ * 不再把 env 非空当作硬条件；切换环境只需在开发者工具点选，无需改代码。
+ */
 export function getCloudStatus() {
   const cfg = getSocialConfig();
   const enabled = !!cfg.cloud?.enabled;
   const env = cfg.cloud?.env || '';
   const functionName = cfg.cloud?.functionName || 'hfSocial';
-  const apiAvailable = typeof wx !== 'undefined' && !!wx.cloud;
+  const apiAvailable = typeof wx !== 'undefined' && !!wx.cloud && typeof wx.cloud.callFunction === 'function';
   let reason = '';
   if (!enabled) reason = 'cloud.enabled=false（本地模式）';
-  else if (!env) reason = '缺少云开发环境 ID';
   else if (!apiAvailable) reason = '当前环境不支持 wx.cloud（浏览器预览）';
+  else if (!env) reason = '使用 IDE 默认环境（未写死 envId）';
   return {
     enabled, env, functionName, apiAvailable,
-    ready: enabled && !!env && apiAvailable,
+    usingDefaultEnv: !env,
+    ready: enabled && apiAvailable,
     initialized: _cloudReady,
     reason,
   };
 }
 
-/** 是否具备可用的云端好友条件（配置开关 + 环境 ID + wx.cloud API 三者齐全） */
+/** 是否具备可用的云端好友条件（配置开关 + wx.cloud API 齐全；env 可留空走默认环境） */
 export function isCloudEnabled() { return getCloudStatus().ready; }
 
 /** 云函数调用：任何异常都降级为 null，绝不把后端故障抛进游戏主循环 */
@@ -53,7 +57,9 @@ async function call(action, data = {}) {
     if (!_cloudReady) {
       if (!_cloudTried) {
         _cloudTried = true;
-        wx.cloud.init({ env: cfg.cloud.env, traceUser: true });
+        // v0.86：env 留空时不传 env，由微信开发者工具当前环境决定
+        if (cfg.cloud.env) wx.cloud.init({ env: cfg.cloud.env, traceUser: true });
+        else wx.cloud.init({ traceUser: true });
       }
       _cloudReady = true;
     }

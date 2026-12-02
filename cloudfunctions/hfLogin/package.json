@@ -1,0 +1,9 @@
+{
+  "name": "hfLogin",
+  "version": "1.0.0",
+  "description": "真心农场：微信登录 / openid 身份云函数",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "latest"
+  }
+}

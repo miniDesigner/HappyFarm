@@ -140,7 +140,7 @@ test('P1：wx 云可用时按 action=track 批量上报；云函数异常静默�
   }
 });
 
-test('P1：云诊断明确指出未启用 / 缺环境 ID / 无 wx API', () => {
+test('P1：云诊断明确指出未启用 / 默认环境 / 无 wx API（v0.86 口径）', () => {
   const cloudCfg = getGameConfig().social.cloud;
   const saved = { enabled: cloudCfg.enabled, env: cloudCfg.env };
   try {
@@ -148,10 +148,14 @@ test('P1：云诊断明确指出未启用 / 缺环境 ID / 无 wx API', () => {
     assert.match(FriendService.getCloudStatus().reason, /enabled=false/);
     cloudCfg.enabled = true;
     cloudCfg.env = '';
-    assert.match(FriendService.getCloudStatus().reason, /环境 ID/);
+    // v0.86：env 留空是合法的「IDE 默认环境」，不再视为缺配置；
+    // 当前测试无 wx API，诊断优先报 API 缺失。
+    assert.match(FriendService.getCloudStatus().reason, /wx\.cloud/);
+    assert.equal(FriendService.getCloudStatus().usingDefaultEnv, true);
     cloudCfg.env = 'test-env';
     assert.match(FriendService.getCloudStatus().reason, /wx\.cloud/);
     assert.equal(FriendService.getCloudStatus().ready, false);
+    assert.equal(FriendService.getCloudStatus().usingDefaultEnv, false);
   } finally {
     cloudCfg.enabled = saved.enabled;
     cloudCfg.env = saved.env;

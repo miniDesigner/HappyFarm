@@ -13,6 +13,7 @@ import InputSystem from '../system/InputSystem.js';
 import { updateFx } from '../utils/fx.js';
 import { readDisplayInfo, applyCanvasSize } from '../utils/viewport.js';
 import { getGameConfig } from '../data/ConfigLoader.js';
+import AuthService from '../services/AuthService.js';
 
 class Game {
   /**
@@ -68,9 +69,36 @@ class Game {
     };
 
     this.input = new InputSystem(this.state, this.renderer, this.ui);
+
+    /** v0.86：微信登录身份（异步填充；未登录/登录失败时保持 null，游戏照常可玩） */
+    this.identity = null;
+
     this._lastFrame = 0;
     this._autoSaveTimer = null;
     this._running = false;
+  }
+
+  /**
+   * v0.86：异步微信登录，不阻塞主循环。
+   * 云端拿到 openid 后按当前玩家等级同步一次展示字段；全程异常吞掉，
+   * 浏览器预览与云函数未部署时自动降级为 local 身份。
+   */
+  _initAuth() {
+    try {
+      AuthService.login().then((identity) => {
+        this.identity = identity;
+        if (identity?.source === 'cloud') {
+          AuthService.syncProfile({
+            nickName: identity.profile?.nickName,
+            avatar: identity.profile?.avatar,
+            level: this.state.player.level,
+            title: identity.profile?.title,
+          });
+        }
+      }).catch(() => { this.identity = null; });
+    } catch (err) {
+      this.identity = null;
+    }
   }
 
   /**
@@ -112,6 +140,9 @@ class Game {
     this._running = true;
     this._lastFrame = performance.now();
     this._loop(this._lastFrame);
+
+    // v0.86：异步微信登录（不 await，不阻塞首帧；失败自动降级本地身份）
+    this._initAuth();
 
     // 自动存档（每 15 秒）
     this._autoSaveTimer = setInterval(() => {

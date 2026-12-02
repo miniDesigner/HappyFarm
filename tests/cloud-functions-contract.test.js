@@ -21,8 +21,8 @@ import { getAnalyticsConfig, getGameConfig } from '../src/data/ConfigLoader.js';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), 'utf8');
 
-test('云函数骨架：两个函数目录、wx-server-sdk 依赖与入口齐备', () => {
-  for (const name of ['hfSocial', 'hfAnalytics']) {
+test('云函数骨架：三个函数目录、wx-server-sdk 依赖与入口齐备', () => {
+  for (const name of ['hfLogin', 'hfSocial', 'hfAnalytics']) {
     const pkg = JSON.parse(read(`cloudfunctions/${name}/package.json`));
     assert.equal(pkg.main, 'index.js', `${name} 入口应为 index.js`);
     assert.ok(pkg.dependencies?.['wx-server-sdk'], `${name} 应依赖 wx-server-sdk`);
@@ -31,6 +31,21 @@ test('云函数骨架：两个函数目录、wx-server-sdk 依赖与入口齐备
     assert.ok(src.includes('cloud.DYNAMIC_CURRENT_ENV'), `${name} 应绑定当前云环境`);
     assert.ok(src.includes('cloud.getWXContext()'), `${name} 必须从服务端上下文取 OPENID`);
   }
+});
+
+test('hfLogin 幂等建集合：init action + login 触发 + 5 个集合齐全', () => {
+  const src = read('cloudfunctions/hfLogin/index.js');
+  const expected = ['hf_users', 'hf_visits', 'hf_purchases', 'hf_invites', 'hf_events'];
+  assert.ok(src.includes("action === 'init'"), '应支持 init action 供 IDE 测试直接建集合');
+  assert.ok(src.includes('db.createCollection'), '须用 createCollection 建集合');
+  assert.ok(src.includes('_collectionsReady'), '建集合须幂等，避免每次登录重复调用');
+  for (const name of expected) {
+    assert.ok(src.includes(`'${name}'`), `缺少集合 ${name}`);
+  }
+  // login 分支内必须触发，保证部署后首次登录即可用
+  const loginIdx = src.indexOf("if (action === 'login')");
+  const initCallIdx = src.indexOf('await ensureCollections();', loginIdx);
+  assert.ok(loginIdx > -1 && initCallIdx > loginIdx, 'login 分支应触发 ensureCollections');
 });
 
 test('project.config.json 已声明 cloudfunctionRoot', () => {

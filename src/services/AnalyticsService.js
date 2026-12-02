@@ -52,17 +52,16 @@ function hasCloudApi() {
 }
 
 /**
- * v0.78 云函数骨架：幂等初始化。
- * FriendService 只在首次好友调用时 init cloud；若玩家先触发埋点满批上报，
- * cloud 尚未 init 会导致上报静默失败。这里复用 social.cloud.env 自行初始化一次。
+ * v0.86：幂等初始化。env 留空 = 使用 IDE 当前选中的默认云环境，
+ * 不传 env 给 wx.cloud.init；切换环境无需改代码。
  */
 function ensureCloud() {
   if (_cloudInited) return true;
   if (!hasCloudApi()) return false;
   const env = getSocialConfig().cloud?.env;
-  if (!env) return false;
   try {
-    wx.cloud.init({ env, traceUser: true });
+    if (env) wx.cloud.init({ env, traceUser: true });
+    else wx.cloud.init({ traceUser: true });
     _cloudInited = true;
     return true;
   } catch (err) {
@@ -70,11 +69,11 @@ function ensureCloud() {
   }
 }
 
-/** 是否具备云上报条件：统计开关 + 云开关 + 环境 ID + API 四者齐全 */
+/** 是否具备云上报条件：统计开关 + 云开关 + wx.cloud API（env 可留空走默认环境） */
 function canUpload() {
   const c = cfg();
   const s = getSocialConfig();
-  return !!(isEnabled() && c.useCloud && s.cloud?.enabled && s.cloud?.env && hasCloudApi());
+  return !!(isEnabled() && c.useCloud && s.cloud?.enabled && hasCloudApi());
 }
 
 /** 当前统计开关（配置与运行时覆盖的合取） */
@@ -187,7 +186,7 @@ export function getStatus() {
     cloudApi: hasCloudApi(),
     initialized: _cloudInited,
     socialCloudEnabled: !!s.cloud?.enabled,
-    env: s.cloud?.env || '',
+    env: s.cloud?.env || '(IDE 默认环境)',
     functionName: c.functionName || 'hfAnalytics',
     queued: queue.length,
     uploaded,
