@@ -13,6 +13,7 @@ import Workshop, { SLOT_STATE, PRODUCTION_QUEUE } from '../entity/Workshop.js';
 import AnimalHabitat, { HABITAT_STATE, ANIMAL_STAGE } from '../entity/AnimalHabitat.js';
 import SaveSystem from '../system/SaveSystem.js';
 import FriendService from '../services/FriendService.js';
+import OpenDataBridge from '../services/OpenDataBridge.js';
 import { track as trackEvent } from '../services/AnalyticsService.js';
 import { isoParams, gridToScreen } from '../utils/iso.js';
 import {
@@ -322,10 +323,11 @@ class GameState {
 
   /**
    * 初始化游戏状态：优先读存档，否则新游戏
+   * @param {Object|null} saveOverride v0.87：由云存档恢复时直接传入，避免重复读本地缓存
    */
-  init() {
+  init(saveOverride) {
     const cfg = getGameConfig();
-    const save = SaveSystem.load();
+    const save = saveOverride === undefined ? SaveSystem.load() : saveOverride;
     const habitatCount = cfg.animalHabitatSlots || 3;
     if (save && save.player) {
       // 恢复存档
@@ -2206,12 +2208,22 @@ class GameState {
     }));
   }
 
-  /** 拉取云端好友；未配置或失败时只保留系统好友摩若，不影响本地演示 */
+  /**
+   * 拉取好友列表：优先微信关系链（开放数据域），不可用时退回云端全服列表。
+   * 微信好友的头像/昵称/农场快照留在开放域，主域只拿命令与 sharedCanvas 像素。
+   */
   async refreshFriends() {
-    const cloud = await FriendService.listCloudFriends();
     const moruo = FriendService.getMoruoFriend();
-    this.social.friends = [moruo, ...(cloud || [])];
-    this.social.friendsSource = cloud ? 'cloud' : 'local';
+    if (OpenDataBridge.isReady()) {
+      this.social.friends = [moruo];
+      this.social.friendsSource = 'wechat';
+      OpenDataBridge.showFriendsList();
+      OpenDataBridge.refreshFriends();
+    } else {
+      const cloud = await FriendService.listCloudFriends();
+      this.social.friends = [moruo, ...(cloud || [])];
+      this.social.friendsSource = cloud ? 'cloud' : 'local';
+    }
     this._checkSocialDaily();
     this._notify();
     return this.getFriendViews();

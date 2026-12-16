@@ -1,7 +1,7 @@
 {
   "name": "hfSocial",
   "version": "1.0.0",
-  "description": "欢乐农场：好友 / 邮报 / 摊位云函数",
+  "description": "真心农场：好友 / 邮报 / 摊位云函数",
   "main": "index.js",
   "dependencies": {
     "wx-server-sdk": "latest"

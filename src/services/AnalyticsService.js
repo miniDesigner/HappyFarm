@@ -52,16 +52,19 @@ function hasCloudApi() {
 }
 
 /**
- * v0.86：幂等初始化。env 留空 = 使用 IDE 当前选中的默认云环境，
- * 不传 env 给 wx.cloud.init；切换环境无需改代码。
+ * v0.92：幂等初始化，与 AuthService / FriendService 完全同口径 —— env 三处对齐：
+ * 配置 envId 优先（发布态），否则 wx.cloud.DYNAMIC_CURRENT_ENV（跟随 IDE 当前环境），
+ * 老基础库无该常量时再回退为不传 env。三处不一致会导致埋点写进串档环境。
  */
 function ensureCloud() {
   if (_cloudInited) return true;
   if (!hasCloudApi()) return false;
-  const env = getSocialConfig().cloud?.env;
+  const envId = getSocialConfig().cloud?.env;
   try {
-    if (env) wx.cloud.init({ env, traceUser: true });
-    else wx.cloud.init({ traceUser: true });
+    const initOptions = { traceUser: true };
+    if (envId) initOptions.env = envId;
+    else if (wx.cloud.DYNAMIC_CURRENT_ENV) initOptions.env = wx.cloud.DYNAMIC_CURRENT_ENV;
+    wx.cloud.init(initOptions);
     _cloudInited = true;
     return true;
   } catch (err) {
@@ -186,7 +189,7 @@ export function getStatus() {
     cloudApi: hasCloudApi(),
     initialized: _cloudInited,
     socialCloudEnabled: !!s.cloud?.enabled,
-    env: s.cloud?.env || '(IDE 默认环境)',
+    env: s.cloud?.env || '(DYNAMIC_CURRENT_ENV)',
     functionName: c.functionName || 'hfAnalytics',
     queued: queue.length,
     uploaded,

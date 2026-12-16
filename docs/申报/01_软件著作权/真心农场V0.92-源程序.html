@@ -1,0 +1,3254 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>真心农场 V0.92 源程序</title>
+<style>
+@page { size: A4; margin: 16mm 14mm 16mm 14mm; }
+* { box-sizing: border-box; }
+body { font-family: "Consolas", "Courier New", "Microsoft YaHei", monospace; margin: 0; color: #111; }
+.page { width: 182mm; height: 265mm; page-break-after: always; position: relative; padding-top: 10mm; }
+.page:last-child { page-break-after: auto; }
+.hdr { font-size: 10pt; font-weight: bold; border-bottom: 1px solid #666; padding-bottom: 3mm; margin-bottom: 4mm; }
+.code { font-size: 7.2pt; line-height: 1.16; margin: 0; white-space: pre-wrap; word-break: break-all; }
+.ftr { position: absolute; bottom: 0; left: 0; right: 0; font-size: 8pt; text-align: center; border-top: 1px solid #999; padding-top: 2mm; }
+</style></head><body>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0001  ===== 入口 =====
+0002  ----- game.js (49 lines) -----
+0003  /**
+0004   * 真心农场 - 微信小游戏入口（内部代号 HappyFarm）
+0005   *
+0006   * 职责（保持精简，游戏逻辑全部在 src/game/Game.js）：
+0007   *  1. 创建 Canvas + 高分屏适配
+0008   *  2. 启动 Game
+0009   *  3. 注册被动分享
+0010   *  4. Android 物理返回键处理
+0011   */
+0012  
+0013  import Game from './src/game/Game.js';
+0014  import { readDisplayInfo, applyCanvasSize } from './src/utils/viewport.js';
+0015  
+0016  // ============ 1. Canvas + 屏幕信息（统一走 viewport 适配） ============
+0017  // 画布物理尺寸严格按「逻辑屏幕 × pixelRatio」设置，绝不用 safeArea.height 改画布高度，
+0018  // 否则缓冲区宽高比与显示区不一致，画面会被纵向压缩（本次修复的核心问题）。
+0019  const canvas = wx.createCanvas();
+0020  const ctx = canvas.getContext('2d');
+0021  const display = applyCanvasSize(canvas, ctx, readDisplayInfo());
+0022  
+0023  // ============ 2. 启动游戏（把安全区交给渲染层做内容避让） ============
+0024  const game = new Game(canvas, ctx, display.screenWidth, display.screenHeight, display.safeArea);
+0025  game.start();
+0026  
+0027  // ============ 2.5 运行期尺寸变化同步（横竖屏切换 / 分屏 / 模拟器切机型） ============
+0028  // 必须同时更新画布、ctx 变换与渲染视口；只改后者会造成画面拉伸压缩。
+0029  if (typeof wx.onWindowResize === 'function') {
+0030    wx.onWindowResize(() =&gt; {
+0031      const next = readDisplayInfo();
+0032      applyCanvasSize(canvas, ctx, next);
+0033      game.resize(next.screenWidth, next.screenHeight, next.safeArea);
+0034    });
+0035  }
+0036  
+0037  // ============ 3. 被动分享 ============
+0038  if (typeof wx.onShareAppMessage === 'function') {
+0039    wx.onShareAppMessage(() =&gt; ({
+0040      title: '真心农场 - 来我的农场串门吧！',
+0041    }));
+0042  }
+0043  
+0044  // ============ 4. 物理返回键：关闭弹窗 ============
+0045  if (typeof wx.onKeyDown === 'function') {
+0046    wx.onKeyDown((e) =&gt; {
+0047      if (e.key === 'Backspace' || e.keyCode === 8) {
+0048        if (game.ui.panel) game.ui.panel = null;
+0049      }
+0050    });</pre>
+  <footer class="ftr">第 1 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0051  }
+0052  ===== 主类 =====
+0053  ----- src/game/Game.js (396 lines) -----
+0054  /**
+0055   * 游戏主类
+0056   *
+0057   * 职责：游戏循环（requestAnimationFrame）、状态/渲染/输入系统调度、
+0058   * Toast 计时、自动存档、UI 状态管理。
+0059   *
+0060   * 架构与《占地之王》一致：原生 ES6 模块 + Canvas 2D，无第三方引擎依赖。
+0061   */
+0062  
+0063  import GameState from './GameState.js';
+0064  import RenderSystem from '../system/RenderSystem.js';
+0065  import InputSystem from '../system/InputSystem.js';
+0066  import { updateFx } from '../utils/fx.js';
+0067  import { readDisplayInfo, applyCanvasSize } from '../utils/viewport.js';
+0068  import { getGameConfig } from '../data/ConfigLoader.js';
+0069  import AuthService from '../services/AuthService.js';
+0070  import CloudSaveService from '../services/CloudSaveService.js';
+0071  import WxProfileService from '../services/WxProfileService.js';
+0072  import OpenDataBridge from '../services/OpenDataBridge.js';
+0073  import FriendService from '../services/FriendService.js';
+0074  
+0075  class Game {
+0076    /**
+0077     * @param {HTMLCanvasElement|Object} canvas 画布
+0078     * @param {CanvasRenderingContext2D} ctx 2D上下文
+0079     * @param {number} screenWidth 屏幕宽
+0080     * @param {number} screenHeight 屏幕高
+0081     * @param {Object|null} safeArea 安全区矩形（刘海屏 / 状态栏 / 底部指示条避让）
+0082     */
+0083    constructor(canvas, ctx, screenWidth, screenHeight, safeArea = null) {
+0084      this.canvas = canvas;
+0085      this.ctx = ctx;
+0086      this.screenWidth = screenWidth;
+0087      this.screenHeight = screenHeight;
+0088      this.safeArea = safeArea;
+0089  
+0090      this.state = new GameState();
+0091      this.renderer = new RenderSystem(ctx, screenWidth, screenHeight, safeArea);
+0092  
+0093      /** UI 可变状态：当前面板、选中地块、Toast、交互热区（渲染时写入） */
+0094      this.ui = {
+0095        panel: null,
+0096        selectedTile: null,
+0097        selectedHabitat: null,   // v0.45：当前点击的养殖舍栏位（底部操作栏主体）
+0098        toast: null,
+0099        _bottomRects: {},
+0100        _plantRects: {},</pre>
+  <footer class="ftr">第 2 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0101        _orderRects: {},
+0102        _orderAbandonRects: {}, // v0.10：订单卡片「放弃」按钮热区
+0103        _recipeRects: {},
+0104        _modalClose: null,
+0105        _modalRect: null,
+0106        _welcomeBtn: null,
+0107        _orderPreviewRect: null,
+0108        _toastRect: null,
+0109        _habitatRects: {},
+0110        _buildRects: {},
+0111        // v0.7 商店与放置
+0112        shopCategory: 'breeding',
+0113        placement: null,       // { shopId, wx, wy, valid } 拖出商店后的待放置状态
+0114        _reposition: null,     // { uid, shopId, wx, wy, valid } 长按建筑重摆预览
+0115        _longPress: null,      // v0.31：{ key, wx, wy, startAt, duration } 按下未拿起时的进度反馈
+0116        _placedBuildingRects: {},
+0117        _placementCancelRect: null,
+0118        _shopItemRects: {},
+0119        _shopCategoryRects: {},
+0120        _systemButtonRects: {},   // v0.8：左下角系统按钮热区（屏幕坐标）
+0121        fx: [],        // 视觉特效粒子（飘字等），由主循环推进、渲染层绘制
+0122        time: 0,       // 动画时钟（秒），驱动摇曳/气泡/云朵等周期性动效
+0123        _pressed: null, // 当前按压点（设计坐标），用于按钮按下反馈
+0124        _zoomBadge: null,        // v0.49：双指缩放倍率提示 { text, until }
+0125        _zoomBadgeVisible: false,
+0126        loading: null,           // v0.89：启动 Loading { text, progress }，非空时短路渲染与输入
+0127        legalTab: null,          // 合规入口当前页：agreement / privacy / realname
+0128        _legalReturnPanel: null, // 关闭合规入口后返回的原面板
+0129      };
+0130  
+0131      this.input = new InputSystem(this.state, this.renderer, this.ui);
+0132      // v0.90：适龄确认回调（规范 B-1），确认后才拉起隐私授权与账号升级
+0133      this.input.onAgeConfirm = () =&gt; this.confirmAgeRating();
+0134  
+0135      /** v0.86：微信登录身份（异步填充；未登录/登录失败时保持 null，游戏照常可玩） */
+0136      this.identity = null;
+0137  
+0138      this._lastFrame = 0;
+0139      this._autoSaveTimer = null;
+0140      this._running = false;
+0141    }
+0142  
+0143    /**
+0144     * v0.86：异步微信登录，不阻塞主循环。
+0145     * 云端拿到 openid 后按当前玩家等级同步一次展示字段；全程异常吞掉，
+0146     * 浏览器预览与云函数未部署时自动降级为 local 身份。
+0147     */
+0148    async _initAuth() {
+0149      try {
+0150        const identity = await AuthService.login();</pre>
+  <footer class="ftr">第 3 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0151        this.identity = identity;
+0152  
+0153        // v0.88：已授权时取真实微信头像昵称；未授权保持云端默认资料，
+0154        // 等玩家在信息面板点「使用微信头像昵称」再补授权（不阻塞首帧）。
+0155        let wxProfile = WxProfileService.getProfile();
+0156        if (identity?.source === 'cloud') {
+0157          try { wxProfile = await WxProfileService.fetchIfAuthorized(); } catch (err) { /* 忽略 */ }
+0158        }
+0159        if (wxProfile?.avatarUrl) {
+0160          this.identity = {
+0161            ...identity,
+0162            profile: {
+0163              ...(identity?.profile || {}),
+0164              nickName: wxProfile.nickName,
+0165              avatar: wxProfile.avatarUrl,
+0166            },
+0167          };
+0168        }
+0169  
+0170        if (identity?.source === 'cloud') {
+0171          AuthService.syncProfile({
+0172            nickName: this.identity.profile?.nickName,
+0173            avatar: this.identity.profile?.avatar,
+0174            level: this.state.player.level,
+0175            title: this.identity.profile?.title,
+0176          });
+0177        }
+0178        this._publishFarmSummary();
+0179      } catch (err) {
+0180        this.identity = null;
+0181      }
+0182    }
+0183  
+0184    /**
+0185     * v0.89：Loading 结束后的账号升级链路（项目资产《微信接入-程序执行手册》§2.2 / §3.2）。
+0186     *
+0187     * 主路径：系统隐私弹窗 → 微信静默授权 → 拿到真实头像昵称 → 游客身份换成
+0188     * hfLogin 云函数在服务端按 OPENID 建立的正式账号，旧游客 uid 留作 legacyUid。
+0189     * 玩家拒绝、后台未配置、云函数不可用都静默降级，游戏照常可玩。
+0190     */
+0191    /** v0.90：适龄提示确认（规范 B-1 确认弹窗 → Stage C 隐私授权链路） */
+0192    confirmAgeRating() {
+0193      if (!this.ui.ageConfirm) return;
+0194      this.ui.ageConfirm = false;
+0195      this.ui.ageConfirmed = true;
+0196      this._afterLoading().catch(() =&gt; {});
+0197    }
+0198  
+0199    async _afterLoading() {
+0200      let wxProfile = null;</pre>
+  <footer class="ftr">第 4 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0201      try {
+0202        wxProfile = await WxProfileService.autoFetchProfile();
+0203      } catch (err) { /* 隐私授权失败 → 保留游客资料 */ }
+0204  
+0205      if (wxProfile) {
+0206        try {
+0207          const upgraded = await AuthService.upgradeGuestToWechat();
+0208          if (upgraded?.source === 'cloud') {
+0209            this.identity = {
+0210              ...upgraded,
+0211              profile: {
+0212                ...(upgraded.profile || {}),
+0213                nickName: wxProfile.nickName,
+0214                avatar: wxProfile.avatarUrl,
+0215              },
+0216            };
+0217            // 新微信账号云端可能还没有档：把当前本地进度送上去，避免升级后进度归零
+0218            const reason = this.cloudRestore?.reason;
+0219            if (reason === 'empty' || reason === 'local-identity' || reason === 'cloud-off') {
+0220              CloudSaveService.flush(this.state).catch(() =&gt; {});
+0221            }
+0222            this.ui.toast = { text: '已绑定微信账号', remaining: 2.0 };
+0223          } else if (this.identity) {
+0224            // 已经是微信账号或云端不可用：只更新展示资料，不动身份
+0225            this.identity = {
+0226              ...this.identity,
+0227              profile: {
+0228                ...(this.identity.profile || {}),
+0229                nickName: wxProfile.nickName,
+0230                avatar: wxProfile.avatarUrl,
+0231              },
+0232            };
+0233          }
+0234        } catch (err) { /* 升级失败保持原身份 */ }
+0235      }
+0236  
+0237      if (this.identity?.source === 'cloud') {
+0238        AuthService.syncProfile({
+0239          nickName: this.identity.profile?.nickName,
+0240          avatar: this.identity.profile?.avatar,
+0241          level: this.state.player.level,
+0242          title: this.identity.profile?.title,
+0243        }).catch(() =&gt; {});
+0244      }
+0245      this._publishFarmSummary().catch(() =&gt; {});
+0246    }
+0247  
+0248    /**
+0249     * v0.88：把农场摘要写入微信托管数据，让本玩家出现在好友的开放数据域列表里。
+0250     * 只写 5 个数字字段，单条远小于 1KB 限制；失败静默，不影响游戏。</pre>
+  <footer class="ftr">第 5 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0251     */
+0252    _publishFarmSummary() {
+0253      const s = this.state;
+0254      const crops = (s.tiles || []).filter(t =&gt; t &amp;&amp; (t.crop || t.cropId || t.plant)).length;
+0255      const habitats = s.habitats || [];
+0256      const animals = Array.isArray(habitats)
+0257        ? habitats.length
+0258        : Object.keys(habitats).length;
+0259      return FriendService.publishFarmSummary({
+0260        lv: s.player?.level,
+0261        gold: s.player?.gold,
+0262        crops,
+0263        animals,
+0264        workshops: s.workshop ? 1 : 0,
+0265      });
+0266    }
+0267  
+0268    /**
+0269     * 启动游戏
+0270     * @returns {Promise&lt;void&gt;}
+0271     */
+0272    async start() {
+0273      // v0.89：首帧 Loading 必须在 state.init() 之前画，否则白屏/半初始化场景闪出。
+0274      // drawLoading 不依赖 GameState，只用到屏幕尺寸与视口变换。
+0275      this.ui.loading = { text: '正在进入农场…', progress: 0.06 };
+0276      this.renderer.drawLoading(this.ui.loading);
+0277  
+0278      // v0.87：首帧前限时拉取云存档（最多 1.5s），云不可用立即走本地档。
+0279      // 云端更新 → 用它初始化；本地更新 → 同步层会回传云端；两边都没有 → 新档稍后补传。
+0280      let cloudRestore = { applied: false, reason: 'not-started' };
+0281      try {
+0282        cloudRestore = await CloudSaveService.restore();
+0283      } catch (err) {
+0284        console.warn('[Game] 云存档恢复失败，改用本地档', err);
+0285      }
+0286      this.cloudRestore = cloudRestore;
+0287  
+0288      this.ui.loading = { text: '正在同步农场数据…', progress: 0.54 };
+0289      this.renderer.drawLoading(this.ui.loading);
+0290  
+0291      // 初始化状态（读存档/新游戏 + 离线收益结算）
+0292      this.state.init(cloudRestore.applied ? cloudRestore.save : undefined);
+0293      this.ui.loading = { text: '正在整理田地…', progress: 0.88 };
+0294      if (cloudRestore.reason === 'empty') {
+0295        // 全新玩家：首档立刻建一份云备份，不等 15s 自动存档
+0296        CloudSaveService.flush(this.state).catch(() =&gt; {});
+0297      }
+0298      this.state.onChange(() =&gt; { /* 状态变更由循环持续渲染，无需额外处理 */ });
+0299  
+0300      // v0.33：开局视野与新默认布局配套（相机/缩放从同一次截图标定）</pre>
+  <footer class="ftr">第 6 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0301      const view = getGameConfig().world.initialView;
+0302      if (view) {
+0303        this.renderer.zoom = view.zoom ?? 1;
+0304        this.renderer.setCamera(view.camera?.x ?? 0, view.camera?.y ?? 0);
+0305      }
+0306  
+0307      // 绑定输入
+0308      this.input.bind(this.canvas);
+0309  
+0310      // 监听窗口尺寸变化（浏览器预览）
+0311      // 三件事必须同时做：画布物理尺寸 → ctx 变换 → 渲染视口。
+0312      // 旧实现只更新了渲染视口，画布仍是旧尺寸，窗口高度一变画面就被纵向压缩。
+0313      const handleResize = () =&gt; {
+0314        const display = readDisplayInfo();
+0315        applyCanvasSize(this.canvas, this.ctx, display);
+0316        this.resize(display.screenWidth, display.screenHeight, display.safeArea);
+0317      };
+0318      if (typeof window !== 'undefined' &amp;&amp; typeof window.addEventListener === 'function') {
+0319        window.addEventListener('resize', handleResize);
+0320      }
+0321      // v0.89：真机尺寸/安全区变化走 wx 官方 API；浏览器没有 window.resize 兜底时会漏同步
+0322      if (typeof wx !== 'undefined' &amp;&amp; typeof wx.onWindowResize === 'function') {
+0323        wx.onWindowResize(handleResize);
+0324      }
+0325  
+0326      // 若有离线收益，弹出欢迎面板
+0327      if (this.state.offlineReport) {
+0328        this.ui.panel = 'welcome';
+0329      }
+0330  
+0331      // 启动渲染循环
+0332      this._running = true;
+0333      this._lastFrame = performance.now();
+0334      this._loop(this._lastFrame);
+0335  
+0336      // v0.89：Loading 收尾后自动获取微信头像昵称并升级账号。
+0337      // 两段定时保证进度条至少有一帧走到 100%，再进入授权弹窗。
+0338      setTimeout(() =&gt; {
+0339        if (this.ui.loading) {
+0340          this.ui.loading.progress = 1;
+0341          this.ui.loading.text = '准备就绪';
+0342        }
+0343      }, 240);
+0344      setTimeout(() =&gt; {
+0345        this.ui.loading = null;
+0346        // v0.90（规范 B-1 / Stage C）：Loading 后先显示适龄确认弹窗（复用官方 8+ 图标），
+0347        // 玩家点「已知悉，进入游戏」后才拉起系统隐私弹窗并升级微信账号，避免一进游戏就弹授权。
+0348        // 已有确认记录（同一启动会话内重进）直接跳过。
+0349        if (this.ui.ageConfirmed) this._afterLoading().catch(() =&gt; {});
+0350        else this.ui.ageConfirm = true;</pre>
+  <footer class="ftr">第 7 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0351      }, 460);
+0352  
+0353      // v0.88：初始化开放数据域（微信好友列表 / 好友农场由 sharedCanvas 呈现）
+0354      OpenDataBridge.init();
+0355  
+0356      // v0.86：异步微信登录（不 await，不阻塞首帧；失败自动降级本地身份）
+0357      this._initAuth();
+0358  
+0359      // 自动存档（每 15 秒本地；云端按 60s 节流异步跟随，不阻塞主循环）
+0360      this._autoSaveTimer = setInterval(() =&gt; {
+0361        this.state.save();
+0362        CloudSaveService.backup(this.state).catch(() =&gt; {});
+0363        this._publishFarmSummary().catch(() =&gt; {});
+0364      }, 15000);
+0365  
+0366      // 退出 / 切后台前强制把最后一版进度送上车；失败静默，本地档仍在
+0367      const flushSave = () =&gt; {
+0368        this.state.save();
+0369        CloudSaveService.flush(this.state).catch(() =&gt; {});
+0370      };
+0371      if (typeof window !== 'undefined' &amp;&amp; typeof window.addEventListener === 'function') {
+0372        window.addEventListener('beforeunload', flushSave);
+0373      }
+0374      if (typeof wx !== 'undefined' &amp;&amp; typeof wx.onHide === 'function') wx.onHide(flushSave);
+0375  
+0376      // 调试钩子：暴露给自动化测试
+0377      if (typeof window !== 'undefined') {
+0378        window.__hfGame = this;
+0379      }
+0380    }
+0381  
+0382    /**
+0383     * 游戏主循环
+0384     * @param {number} timestamp 帧时间戳（毫秒）
+0385     */
+0386    _loop(timestamp) {
+0387      if (!this._running) return;
+0388      const dt = (timestamp - this._lastFrame) / 1000;
+0389      this._lastFrame = timestamp;
+0390  
+0391      // 动画时钟 + 特效推进
+0392      this.ui.time += dt;
+0393      updateFx(this.ui, dt);
+0394  
+0395      // 更新 Toast 计时
+0396      if (this.ui.toast) {
+0397        this.ui.toast.remaining -= dt;
+0398        if (this.ui.toast.remaining &lt;= 0) this.ui.toast = null;
+0399      }
+0400  </pre>
+  <footer class="ftr">第 8 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0401      // 订单空池倒计时（v0.10）：到期由状态层整批刷新，UI 给一次送达提示
+0402      if (this.state.tick()) {
+0403        this.ui.toast = { text: '新订单已送达', remaining: 2.0 };
+0404      }
+0405  
+0406      // v0.14：升级事件优先于普通提示，告诉玩家「升到几级 + 解了什么」
+0407      const levelUp = this.state.consumeLevelUp();
+0408      if (levelUp) {
+0409        this.ui.toast = { text: this.state.formatLevelUpText(levelUp), remaining: 2.8 };
+0410      } else if (typeof this.state.consumeDemoReward === 'function') {
+0411        // v0.52：Demo 步骤奖励提示，升级时不覆盖升级文案
+0412        const reward = this.state.consumeDemoReward();
+0413        if (reward) this.ui.toast = { text: this.state.formatDemoRewardText(reward), remaining: 2.4 };
+0414      }
+0415  
+0416      // v0.64：Demo STEP12 摩若来信——当前无面板、也不在好友场景时自动弹出一次
+0417      const ui = this.ui;
+0418      if (!ui.panel &amp;&amp; !this.state.social?.visiting &amp;&amp; typeof this.state.hasPendingMoruoMessage === 'function'
+0419          &amp;&amp; this.state.hasPendingMoruoMessage()) {
+0420        ui.panel = 'moruoMessage';
+0421      }
+0422  
+0423      // 渲染
+0424      this.renderer.render(this.state, this.ui);
+0425  
+0426      requestAnimationFrame((t) =&gt; this._loop(t));
+0427    }
+0428  
+0429    /**
+0430     * 屏幕尺寸 / 安全区变化同步（微信 wx.onWindowResize 与浏览器 resize 共用）
+0431     * @param {number} screenW 逻辑屏幕宽
+0432     * @param {number} screenH 逻辑屏幕高
+0433     * @param {Object|null} safeArea 安全区矩形
+0434     */
+0435    resize(screenW, screenH, safeArea = this.safeArea) {
+0436      this.screenWidth = screenW;
+0437      this.screenHeight = screenH;
+0438      this.safeArea = safeArea;
+0439      this.renderer.resize(screenW, screenH, safeArea);
+0440    }
+0441  
+0442    /** 停止游戏循环（测试用） */
+0443    stop() {
+0444      this._running = false;
+0445      if (this._autoSaveTimer) clearInterval(this._autoSaveTimer);
+0446    }
+0447  }
+0448  
+0449  export default Game;
+0450  ----- src/game/GameState.js (2639 lines) -----</pre>
+  <footer class="ftr">第 9 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0451  /**
+0452   * 游戏状态与玩法逻辑核心
+0453   *
+0454   * 职责：统筹玩家数据、农场地块、工坊、订单，实现最小可玩闭环：
+0455   *   播种 → 生长(离线累积) → 收获 → 加工/交付订单 → 经验升级 → 解锁
+0456   *
+0457   * 所有玩法操作在此收敛为方法，UI 层只负责调用与展示，保证逻辑与表现分离。
+0458   */
+0459  
+0460  import Player from '../entity/Player.js';
+0461  import FarmTile, { TILE_STATE } from '../entity/FarmTile.js';
+0462  import Workshop, { SLOT_STATE, PRODUCTION_QUEUE } from '../entity/Workshop.js';
+0463  import AnimalHabitat, { HABITAT_STATE, ANIMAL_STAGE } from '../entity/AnimalHabitat.js';
+0464  import SaveSystem from '../system/SaveSystem.js';
+0465  import FriendService from '../services/FriendService.js';
+0466  import OpenDataBridge from '../services/OpenDataBridge.js';
+0467  import { track as trackEvent } from '../services/AnalyticsService.js';
+0468  import { isoParams, gridToScreen } from '../utils/iso.js';
+0469  import {
+0470    getGameConfig, getDemoConfig, getDemoSteps, getDemoStep, getBuildConfig, getCrop, getCrops, getRecipe, getRecipes,
+0471    getFeedRecipes, getFeedRecipe, getAnimalFeedGood, getFeedGoodName, getOrders, getLevels,
+0472    getAnimal, getAnimals, getGood, getItemType, getShopItem, getShopItems, getPlacementConfig, getUnlocks,
+0473    getSocialConfig, getStallSlotConfig, getStallItemConfig, getNewspaperConfig, getGoodUnlockLevel,
+0474    isUnlocked, getUnlockLevel, getUnlocksAtLevel,
+0475    getLongTermObstacles, getObstacleKind, getStorageUpgrades,
+0476    getSaleChannels, getSaleChannel, getProsperityConfig,
+0477    getAchievements, getAchievement, getCodexGroups, getProcessChains,
+0478  } from '../data/ConfigLoader.js';
+0479  
+0480  class GameState {
+0481    constructor() {
+0482      this.player = new Player();
+0483      this.tiles = [];
+0484      this.workshop = new Workshop();
+0485      // v0.44：饲料厂拥有独立生产槽，与工坊并行，不抢同一个配方槽
+0486      this.feedMill = new Workshop();
+0487      this.habitats = [];            // 动物舍槽位（阶段三养殖系统）
+0488      // v0.7 建造系统：玩家从商店购买并放置在场景中的建筑实例
+0489      // 每项 { uid, shopId, cx, cy, slot? }；cx/cy 为世界坐标，slot 为绑定的动物舍槽位
+0490      this.placedBuildings = [];
+0491      this._nextBuildingUid = 1;
+0492      // v0.18：场景默认建筑的位置覆盖表（key=sceneProps 的 key）。
+0493      // 配置里的 cx/cy 只是初始位置；玩家重摆后写这里并随存档保存。
+0494      this.propPositions = {};
+0495      this.offlineReport = null;     // 离线收益报告（供 UI 展示）
+0496      this._listeners = [];          // 状态变更监听器
+0497      this._orderCursor = 0;         // 订单刷新游标：整批刷新时从此处轮转取订单（v0.10）
+0498      // v0.10：订单池被清空（全部完成或放弃）后的整批刷新时刻（秒级时间戳，0=未在等待）
+0499      this.orderRefreshAt = 0;
+0500      this._lastTickSec = 0;         // tick 节流：秒级变化才检查订单刷新</pre>
+  <footer class="ftr">第 10 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0501      // 玩家设置（住房面板里可切换，随存档持久化；旧档缺字段时用默认值）
+0502      // v0.51：振动反馈已移除，设置项只保留 panHint
+0503      this.settings = { panHint: true };
+0504      // 十一步 Demo 状态（GDD v0.60 §12.1）：step 1~11
+0505      this.demo = this._newDemoState();
+0506      // v0.22 起无锁地块：unlockedTiles 仅作统计/存档兼容字段，恒等于地块总数。
+0507      // v0.26：新游戏只有 initialUnlocked(4) 块真实耕地，其余位置不存在地块；
+0508      // 新耕地全部由商店购买种植块拖入放置（往 tiles 数组 push）。
+0509      this.unlockedTiles = getGameConfig().farm.initialUnlocked;
+0510      this.clearedObstacles = []; // v0.22：已清理的可建造障碍 ID（土地扩建付费清理，Demo 通路）
+0511      // v0.78 P0-B：长线清障（110 障碍/5 工具），与 Demo 的 clearedObstacles 完全隔离
+0512      this.clearedLongTermObstacles = [];
+0513      // v0.78 P0-C：粮仓/仓库升级等级（1..5），影响 getCapacity
+0514      this.storageLevels = { granary: 1, warehouse: 1 };
+0515      this._lastLevel = 1;       // 上次记录等级，用于经验升级后刷新订单池
+0516      this.pendingLevelUp = null; // v0.14：待 UI 消费的升级事件 { level, title, unlocks }
+0517      // v0.54：社交状态（好友列表 / 访问快照 / 摊位库存 / 每日限购）
+0518      // 云端不可用时只保留系统好友摩若；所有字段均随存档持久化，旧档缺字段自动补默认。
+0519      this.social = this._newSocialState();
+0520      // v0.80：长线经营系统（出售渠道/繁华度/成就/图鉴/自动化），与社交状态彼此独立
+0521      this.business = this._newBusinessState();
+0522    }
+0523  
+0524    /** v0.80：新建长线经营状态；旧档缺字段时全部按此补齐 */
+0525    _newBusinessState() {
+0526      return {
+0527        stats: {},          // 累计统计键 → 次数（成就进度源）
+0528        discovered: {},     // 图鉴发现记录 { goodId|shopId: true }
+0529        achievements: {},   // 成就领取记录 { achievementId: { claimed: true, at: ts } }
+0530        codexClaimed: {},   // 图鉴组奖励领取记录
+0531        daily: { date: '', counts: {}, earned: 0 },
+0532        weekly: { key: '', counts: {}, earned: 0 },
+0533      };
+0534    }
+0535  
+0536    /**
+0537     * v0.80：本地日/周窗口键。周以周一为起点，按设备时区，与社交的 dailyDate 同口径。
+0538     */
+0539    _periodKeys() {
+0540      const d = new Date();
+0541      const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+0542      const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+0543      const key = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+0544      return { date, key };
+0545    }
+0546  
+0547    /** 跨日/跨周重置出售次数与收入统计（不改变累计 stats） */
+0548    _ensureBusinessPeriods() {
+0549      const { date, key } = this._periodKeys();
+0550      const b = this.business || (this.business = this._newBusinessState());</pre>
+  <footer class="ftr">第 11 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0551      if (!b.daily || b.daily.date !== date) b.daily = { date, counts: {}, earned: 0 };
+0552      if (!b.weekly || b.weekly.key !== key) b.weekly = { key, counts: {}, earned: 0 };
+0553    }
+0554  
+0555    /** 累计统计投递（成就与渠道限额共用），不触发重绘通知 */
+0556    bumpStat(stat, amount = 1) {
+0557      if (!stat) return;
+0558      const b = this.business || (this.business = this._newBusinessState());
+0559      b.stats[stat] = Math.max(0, (Number(b.stats[stat]) || 0) + Math.max(0, Number(amount) || 0));
+0560    }
+0561  
+0562    /** 新建社交状态：摩若永远在列表首位 */
+0563    _newSocialState() {
+0564      return {
+0565        friends: [FriendService.getMoruoFriend()],
+0566        friendsSource: 'local',
+0567        visiting: null,          // 当前访问的好友农场 { friendId, name, ... }
+0568        stalls: {},              // { friendId: { goodId: stock } }，self 表示自己的摊位
+0569        dailyBuyCount: 0,
+0570        dailyDate: '',
+0571        sold: {},                // 自己摊位今日售出 { goodId: count }
+0572        bought: {},              // 自己今日买入 { 'friendId:goodId': count }
+0573        visits: {},              // { friendId: count }
+0574        lastRestockAt: 0,
+0575        // v0.56：玩家自己的 8 个摊位槽（与摩若的默认摊位库存分离）
+0576        stallSlots: this._newStallSlots(),
+0577        // v0.59：邮报缓存（每次打开重新整理，不随存档持久化）
+0578        newspaper: null,
+0579      };
+0580    }
+0581  
+0582    /** v0.56：按配置生成空摊位槽；前 free 槽解锁，后续槽位待钻石解锁 */
+0583    _newStallSlots() {
+0584      const cfg = getStallSlotConfig();
+0585      const total = Math.max(1, Math.floor(Number(cfg.total) || 8));
+0586      const free = Math.min(total, Math.max(0, Math.floor(Number(cfg.free) ?? 6)));
+0587      return Array.from({ length: total }, (_, index) =&gt; ({
+0588        index, unlocked: index &lt; free, goodId: null, qty: 0, price: 0, sold: 0,
+0589      }));
+0590    }
+0591  
+0592    /** v0.56：旧档补齐摊位槽；前 free 槽强制解锁，后两槽沿用存档解锁状态 */
+0593    _ensureStallSlots() {
+0594      const def = this._newStallSlots();
+0595      const cur = Array.isArray(this.social.stallSlots) ? this.social.stallSlots : [];
+0596      this.social.stallSlots = def.map((slot, i) =&gt; {
+0597        const old = cur[i];
+0598        if (!old || typeof old !== 'object') return slot;
+0599        return {
+0600          index: i,</pre>
+  <footer class="ftr">第 12 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0601          unlocked: slot.unlocked || old.unlocked === true,
+0602          goodId: old.goodId &amp;&amp; getGood(old.goodId) ? old.goodId : null,
+0603          qty: Math.max(0, Math.floor(Number(old.qty) || 0)),
+0604          price: Math.max(0, Math.floor(Number(old.price) || 0)),
+0605          sold: Math.max(0, Math.floor(Number(old.sold) || 0)),
+0606        };
+0607      });
+0608      // 空槽不应残留数量/价格，避免旧档异常值影响上架校验
+0609      for (const slot of this.social.stallSlots) {
+0610        if (!slot.goodId || slot.qty &lt;= 0) { slot.goodId = null; slot.qty = 0; slot.price = 0; }
+0611      }
+0612    }
+0613  
+0614    /** 本地日期键（按玩家设备时区，避免 UTC 跨天偏差） */
+0615    _todayKey() {
+0616      const d = new Date();
+0617      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+0618    }
+0619  
+0620    /** 跨天重置每日计数，并按时间间隔补货（本地模拟摊位） */
+0621    _checkSocialDaily() {
+0622      const cfg = getSocialConfig();
+0623      const today = this._todayKey();
+0624      if (this.social.dailyDate !== today) {
+0625        this.social.dailyDate = today;
+0626        this.social.dailyBuyCount = 0;
+0627        this.social.sold = {};
+0628        this.social.bought = {};
+0629        this.social.lastRestockAt = 0;
+0630      }
+0631      const nowSec = Math.floor(Date.now() / 1000);
+0632      const restock = Number(cfg.restockSeconds) || 300;
+0633      if (!this.social.lastRestockAt || nowSec - this.social.lastRestockAt &gt;= restock) {
+0634        this.social.lastRestockAt = nowSec;
+0635        this._restockStalls();
+0636      }
+0637      this._ensureStallSlots();
+0638    }
+0639  
+0640    /** 摩若摊位库存回到配置初值；玩家自己的摊位改用 8 槽上架数据，不再走固定库存表 */
+0641    _restockStalls() {
+0642      const defaults = {};
+0643      for (const g of (getSocialConfig().stall?.goods || [])) defaults[g.goodId] = Number(g.stock) || 0;
+0644      this.social.stalls = {
+0645        ...(this.social.stalls || {}),
+0646        moruo: { ...defaults },
+0647      };
+0648    }
+0649  
+0650    /** 取某好友的摊位库存表，缺失时按配置初始化 */</pre>
+  <footer class="ftr">第 13 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0651    _stallStock(friendId) {
+0652      const key = friendId || 'self';
+0653      if (!this.social.stalls?.[key]) {
+0654        const defaults = {};
+0655        for (const g of (getSocialConfig().stall?.goods || [])) defaults[g.goodId] = Number(g.stock) || 0;
+0656        this.social.stalls[key] = defaults;
+0657      }
+0658      return this.social.stalls[key];
+0659    }
+0660  
+0661    /**
+0662     * 地块默认世界坐标。
+0663     * 只在新建/旧档补齐时使用；玩家移动后的坐标以地块实体存档为准。
+0664     * v0.27：开局 4 块按 2×2「田」字形排布（等距投影下呈菱形）；
+0665     * 扩展地块从 (2,0) 起按行优先占据未占用格，避免与开局田字形重合。
+0666     */
+0667    _defaultTileCoords(index) {
+0668      const cfg = getGameConfig();
+0669      const p = isoParams(cfg.iso);
+0670      const starter = cfg.farm.initialUnlocked;
+0671      if (index &lt; starter) {
+0672        return gridToScreen(index % 2, Math.floor(index / 2), p);
+0673      }
+0674      const occupied = new Set(['0,0', '1,0', '0,1', '1,1']);
+0675      let nth = 0;
+0676      const target = index - starter;
+0677      for (let row = 0; row &lt; cfg.farm.rows + 10; row++) {
+0678        for (let col = 0; col &lt; cfg.farm.cols; col++) {
+0679          if (occupied.has(`${col},${row}`)) continue;
+0680          if (nth++ === target) return gridToScreen(col, row, p);
+0681        }
+0682      }
+0683      return gridToScreen(index % cfg.farm.cols, Math.floor(index / cfg.farm.cols), p);
+0684    }
+0685  
+0686    /** 读取场景默认建筑的当前位置（配置初值 + 可重摆建筑的存档覆盖） */
+0687    getPropPosition(key) {
+0688      const prop = getGameConfig().layout.sceneProps?.[key];
+0689      if (!prop) return null;
+0690      // v0.35：只有白名单内的建筑接受玩家重摆覆盖。住房/订单板关闭移动后，
+0691      // 旧存档残留的 propPositions 变为惰性数据，画面回到配置中的初始布局。
+0692      const movable = (getPlacementConfig().movableSceneProps || []).includes(key);
+0693      const override = movable ? this.propPositions?.[key] : null;
+0694      return { ...prop, cx: override?.cx ?? prop.cx, cy: override?.cy ?? prop.cy };
+0695    }
+0696  
+0697    /**
+0698     * v0.32：带 owner 的禁放区跟随对应建筑的当前位置。
+0699     * 主屋可重摆后，禁放圈必须跟着走，否则会在原地留下「看不见的墙」。
+0700     */</pre>
+  <footer class="ftr">第 14 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0701    _noBuildZones() {
+0702      return (getPlacementConfig().noBuild || []).map(zone =&gt; {
+0703        if (!zone.owner) return zone;
+0704        const prop = this.getPropPosition(zone.owner);
+0705        return prop ? { ...zone, x: prop.cx, y: prop.cy } : zone;
+0706      });
+0707    }
+0708  
+0709    /**
+0710     * v0.61 旧档迁移：基础/混合饲料（feed）统一折算成鸡饲料；
+0711     * 在制或待取槽位的旧配方按语义改指鸡/牛饲料，保证读档后仍能取出并喂养。
+0712     */
+0713    _migrateLegacyFeed() {
+0714      const inv = this.player?.inventory;
+0715      if (inv &amp;&amp; Object.prototype.hasOwnProperty.call(inv, 'feed')) {
+0716        const n = Math.max(0, Number(inv.feed) || 0);
+0717        if (n &gt; 0) inv.chickenFeed = (Number(inv.chickenFeed) || 0) + n;
+0718        delete inv.feed;
+0719      }
+0720      const remap = { feed: 'chickenFeed', cornFeed: 'chickenFeed', mixedFeed: 'cowFeed' };
+0721      for (const slot of this.feedMill?.slots || []) {
+0722        const next = remap[slot.recipeId];
+0723        if (!next) continue;
+0724        slot.recipeId = next;
+0725        if (slot.outputGood === 'feed') slot.outputGood = getFeedRecipe(next)?.output || next;
+0726      }
+0727    }
+0728  
+0729    /**
+0730     * v0.67：旧档里若还残留小麦/玉米种子，按 1:1 折算成对应作物进粮仓后彻底删除道具。
+0731     * 不凭空吞库存，也不给新体系留下任何种子入口；新档不会走到这里。
+0732     */
+0733    _migrateLegacySeeds() {
+0734      const remap = { wheatSeed: 'wheat', cornSeed: 'corn' };
+0735      for (const [seedId, cropId] of Object.entries(remap)) {
+0736        const n = Math.max(0, Number(this.player.getGood(seedId)) || 0);
+0737        if (n &gt; 0) {
+0738          this.player.removeGood(seedId, n);
+0739          this.player.addGood(cropId, n);
+0740        }
+0741        delete this.player.inventory[seedId];
+0742        delete this.player.granary[seedId];
+0743      }
+0744    }
+0745  
+0746    /** 创建一份全新的十四步 Demo 状态 */
+0747    _newDemoState() {
+0748      return {
+0749        step: 1,
+0750        completed: false,</pre>
+  <footer class="ftr">第 15 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0751        // v0.60：累计次数（步骤目标由 GAME.demo.steps[].goal 配置，旧档从 flags 推导）
+0752        counters: {
+0753          // 长线玩法保留，兼容旧档与旧测试
+0754          planted: 0, harvested: 0, orderDone: 0, builtPlot: 0,
+0755          expanded: 0, builtWorkshop: 0, processed: 0, processedOrderDone: 0,
+0756          builtFeedmill: 0, builtCoop: 0, animalHoused: 0, fedAnimal: 0, collectedAnimal: 0,
+0757          // v0.60：十一步 Demo 新增分项计数
+0758          harvestedWheat: 0, plantedWheat: 0, plantedCorn: 0, processedCornFeed: 0, eggOrderDone: 0,
+0759          // v0.64：社交拓展三步的分项计数（v0.67：买种子改为买作物）
+0760          moruoMessageRead: 0, visitedMoruo: 0, boughtWheat: 0, boughtCorn: 0,
+0761        },
+0762        flags: {
+0763          planted: false, harvested: false, orderDone: false, builtPlot: false,
+0764          expanded: false, builtWorkshop: false, processed: false, processedOrderDone: false,
+0765          builtFeedmill: false, builtCoop: false, animalHoused: false, fedAnimal: false, collectedAnimal: false,
+0766          harvestedWheat: false, plantedWheat: false, plantedCorn: false,
+0767          processedCornFeed: false, eggOrderDone: false,
+0768          moruoMessageRead: false, visitedMoruo: false,
+0769          boughtWheat: false, boughtCorn: false,
+0770        },
+0771      };
+0772    }
+0773  
+0774    /**
+0775     * 初始化游戏状态：优先读存档，否则新游戏
+0776     * @param {Object|null} saveOverride v0.87：由云存档恢复时直接传入，避免重复读本地缓存
+0777     */
+0778    init(saveOverride) {
+0779      const cfg = getGameConfig();
+0780      const save = saveOverride === undefined ? SaveSystem.load() : saveOverride;
+0781      const habitatCount = cfg.animalHabitatSlots || 3;
+0782      if (save &amp;&amp; save.player) {
+0783        // 恢复存档
+0784        // v0.39：设置项向后兼容，旧档缺字段时沿用上面的默认值
+0785        this.settings = { ...this.settings, ...(save.settings || {}) };
+0786        // v0.51：旧档中的 vibration 开关已失效，读档后剔除，避免继续写回存档
+0787        delete this.settings.vibration;
+0788        this.player = Player.fromJSON(save.player);
+0789        // v0.67：旧种子库存折算成对应作物后删除道具，读档即完成迁移
+0790        this._migrateLegacySeeds();
+0791        this.tiles = (save.tiles || []).map((t, i) =&gt; FarmTile.fromJSON(t, i, this._defaultTileCoords(i)));
+0792        this.workshop = Workshop.fromJSON(save.workshop);
+0793        // v0.44：旧档没有 feedMill 字段时得到空闲槽，已建饲料厂由 placedBuildings 判定
+0794        this.feedMill = Workshop.fromJSON(save.feedMill);
+0795        // v0.61：旧档通用饲料库存与在制配方迁移到动物专属饲料
+0796        this._migrateLegacyFeed();
+0797        // 恢复动物舍（旧存档无此字段时补空槽，保证向后兼容）
+0798        this.habitats = (save.habitats || []).map((h, i) =&gt; AnimalHabitat.fromJSON(h, i));
+0799        // 恢复已放置建筑（旧存档无此字段时为空；其建造效果已固化在 flags/unlockedTiles/habitats 中，不重复结算）
+0800        const savedPlaced = save.demo?.placedBuildings || save.placedBuildings;</pre>
+  <footer class="ftr">第 16 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0801        // v0.20：旧档里的「种植块」是浮空装饰实例，其效果已固化在 tiles/unlockedTiles；
+0802        // 新模型下它已由真实耕地实体表达，读档时丢弃，避免继续绘制浮空土块。
+0803        this.placedBuildings = Array.isArray(savedPlaced)
+0804          ? savedPlaced.filter(b =&gt; b?.shopId !== 'plot').map(b =&gt; ({ ...b }))
+0805          : [];
+0806        // v0.21 存档迁移：旧版「买动物舍即自带动物」的建筑，补回 animalId 标记，
+0807        // 避免新模型把它当成空栏位重复售卖动物。
+0808        for (const b of this.placedBuildings) {
+0809          if (['chicken', 'cow', 'sheep'].includes(b.shopId) &amp;&amp; Number.isInteger(b.slot)) {
+0810            const h = this.habitats[b.slot];
+0811            if (h &amp;&amp; h.state !== HABITAT_STATE.EMPTY &amp;&amp; h.animalId) b.animalId = h.animalId;
+0812          }
+0813        }
+0814        this._nextBuildingUid = this.placedBuildings.reduce((mx, b) =&gt; Math.max(mx, (b.uid || 0) + 1), 1);
+0815        // v0.10 存档兼容：旧档没有 orderRefreshAt，空池时按「刚清空」重新计时
+0816        this.orderRefreshAt = Number(save.demo?.orderRefreshAt || 0);
+0817        // 恢复五步 Demo 进度（旧存档无此字段时保持新游戏默认状态）
+0818        const d = save.demo;
+0819        if (d) {
+0820          this.demo = {
+0821            step: d.step || 1,
+0822            completed: !!d.completed,
+0823            // v0.52：旧档无 counters，读档时从 flags 推导（每个 true 记 1 次）；读档推进不补发步骤奖励
+0824            counters: { ...this.demo.counters, ...(d.counters || {}) },
+0825            flags: { ...this.demo.flags, ...(d.flags || {}) },
+0826          };
+0827          for (const key of Object.keys(this.demo.counters)) {
+0828            if (!this.demo.counters[key] &amp;&amp; this.demo.flags[key]) this.demo.counters[key] = 1;
+0829          }
+0830          // v0.67：旧 STEP14「买两种种子」计数迁移到「买小麦/玉米」，避免老玩家 Demo 倒退
+0831          const migrateBought = (from, to) =&gt; {
+0832            const oldCount = Number(this.demo.counters[from]) || 0;
+0833            if (oldCount &gt; 0 &amp;&amp; !(Number(this.demo.counters[to]) &gt; 0)) {
+0834              this.demo.counters[to] = oldCount;
+0835              this.demo.flags[to] = true;
+0836            }
+0837            delete this.demo.counters[from];
+0838            delete this.demo.flags[from];
+0839          };
+0840          migrateBought('boughtWheatSeed', 'boughtWheat');
+0841          migrateBought('boughtCornSeed', 'boughtCorn');
+0842          // v0.60：旧档旗标迁移到十一步分项计数。收割按 4 块折算；
+0843          // 旧养殖闭环已走过的玩家视为已经会种玉米/制饲料，避免新 Demo 卡在 STEP7/8。
+0844          const migrateFlag = (from, to, count = 1) =&gt; {
+0845            if (!d.flags?.[from] || this.demo.flags[to]) return;
+0846            this.demo.flags[to] = true;
+0847            this.demo.counters[to] = Math.max(Number(this.demo.counters[to]) || 0, count);
+0848          };
+0849          migrateFlag('harvested', 'harvestedWheat', 4);
+0850          migrateFlag('planted', 'plantedWheat');</pre>
+  <footer class="ftr">第 17 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0851          if (d.flags?.fedAnimal) {
+0852            migrateFlag('fedAnimal', 'plantedCorn');
+0853            migrateFlag('fedAnimal', 'processedCornFeed');
+0854            // 旧 Demo 只养 1 只，新 STEP4 需 2 只；老玩家直接折算为已完成
+0855            this.demo.counters.animalHoused = Math.max(Number(this.demo.counters.animalHoused) || 0, 2);
+0856          }
+0857          // v0.9 存档兼容：旧档的 sold 等价于新的「已交付过订单」
+0858          if (d.flags?.sold &amp;&amp; !d.flags.orderDone) {
+0859            this.demo.flags.orderDone = true;
+0860            this.demo.counters.orderDone = Math.max(1, this.demo.counters.orderDone);
+0861          }
+0862          this._suppressDemoReward = true;
+0863          // v0.22：旧档的 unlockedTiles 不再作为锁判定，统一以实际地块数为准
+0864          this.clearedObstacles = Array.isArray(d.clearedObstacles) ? [...d.clearedObstacles] : [];
+0865          // v0.78 P0-B/C：长线清障与仓储升级（旧档缺字段补默认）
+0866          this.clearedLongTermObstacles = Array.isArray(d.clearedLongTermObstacles) ? [...d.clearedLongTermObstacles] : [];
+0867          this.storageLevels = {
+0868            granary: Math.min(5, Math.max(1, Number(d.storageLevels?.granary) || 1)),
+0869            warehouse: Math.min(5, Math.max(1, Number(d.storageLevels?.warehouse) || 1)),
+0870          };
+0871          this.player.storageLevels = { ...this.storageLevels }; // 与 Player 容量读取同源
+0872          // v0.18：恢复场景默认建筑的重摆位置
+0873          this.propPositions = d.propPositions &amp;&amp; typeof d.propPositions === 'object' ? { ...d.propPositions } : {};
+0874        }
+0875        // 旧档兼容：只补齐到开局底线（4 块），不删除玩家已购买/已生成的多余耕地
+0876        const total = cfg.farm.initialUnlocked;
+0877        while (this.tiles.length &lt; total) {
+0878          const i = this.tiles.length;
+0879          this.tiles.push(new FarmTile(i, this._defaultTileCoords(i)));
+0880        }
+0881        while (this.habitats.length &lt; habitatCount) this.habitats.push(new AnimalHabitat(this.habitats.length));
+0882        this.unlockedTiles = this.tiles.length; // v0.22：统计字段恒等于实际地块数
+0883        this._applyOffline(save.savedAt || this.player.lastSaveAt);
+0884      } else {
+0885        // 新游戏
+0886        this.player.gold = cfg.economy.initialGold;
+0887        this.player.diamonds = cfg.economy.initialDiamonds;
+0888        // v0.27：粮仓开局为空（starterCrops 缺省为空），第一轮种粮来自收割开局成熟小麦
+0889        for (const [cropId, qty] of Object.entries(cfg.economy.starterCrops || {})) {
+0890          this.player.addGood(cropId, qty);
+0891        }
+0892        // v0.27：开局 4 块田字形耕地全部预置成熟小麦，玩家第一步先收割
+0893        const starterCrop = getCrop('wheat');
+0894        const now = this.now();
+0895        const total = cfg.farm.initialUnlocked;
+0896        for (let i = 0; i &lt; total; i++) {
+0897          const tile = new FarmTile(i, this._defaultTileCoords(i));
+0898          if (starterCrop) {
+0899            tile.plant(starterCrop.id, starterCrop.growTime, now - starterCrop.growTime);
+0900            tile.growth = starterCrop.growTime;</pre>
+  <footer class="ftr">第 18 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0901            tile.lastSettleAt = now;
+0902            tile.state = TILE_STATE.READY;
+0903            tile.wateredAt = now;
+0904            tile.fertilizedAt = now;
+0905            tile.dewormedAt = now;
+0906            tile.care = { dry: false, lowFert: false, pest: false };
+0907          }
+0908          this.tiles.push(tile);
+0909        }
+0910        for (let i = 0; i &lt; habitatCount; i++) this.habitats.push(new AnimalHabitat(i));
+0911        this._refreshOrders();
+0912        // v0.60：Demo 初始鸡蛋订单固定上板（不占用常规 3 槽，升级/补单时由 _refreshOrders 保留）
+0913        const demoOrder = getOrders().find(o =&gt; o.demoInitial);
+0914        if (demoOrder &amp;&amp; !this.player.activeOrders.includes(demoOrder.id)) {
+0915          this.player.activeOrders.unshift(demoOrder.id);
+0916        }
+0917      }
+0918      // v0.54：恢复社交状态；旧档没有 social 字段时保持默认（只有摩若 + 空库存）
+0919      if (save &amp;&amp; save.player &amp;&amp; save.social &amp;&amp; typeof save.social === 'object') {
+0920        const sv = save.social;
+0921        const cloudFriends = Array.isArray(sv.friends) ? sv.friends.filter(f =&gt; f?.id &amp;&amp; f.id !== 'moruo') : [];
+0922        this.social = {
+0923          ...this.social,
+0924          ...sv,
+0925          friends: [FriendService.getMoruoFriend(), ...cloudFriends],
+0926          stalls: (sv.stalls &amp;&amp; typeof sv.stalls === 'object') ? { ...sv.stalls } : {},
+0927          visiting: (sv.visiting &amp;&amp; typeof sv.visiting === 'object') ? sv.visiting : null,
+0928          sold: sv.sold || {}, bought: sv.bought || {}, visits: sv.visits || {},
+0929          // v0.56：旧档缺 stallSlots 时由 _ensureStallSlots 补齐
+0930          stallSlots: Array.isArray(sv.stallSlots) ? sv.stallSlots : this._newStallSlots(),
+0931        };
+0932        this._checkSocialDaily();
+0933      }
+0934      // v0.80：恢复长线经营状态；旧档缺字段时用默认值补齐，统计键保持原值不重算
+0935      if (save &amp;&amp; save.business &amp;&amp; typeof save.business === 'object') {
+0936        const def = this._newBusinessState();
+0937        const b = save.business;
+0938        this.business = {
+0939          stats: { ...(b.stats || {}) },
+0940          discovered: { ...(b.discovered || {}) },
+0941          achievements: { ...(b.achievements || {}) },
+0942          codexClaimed: { ...(b.codexClaimed || {}) },
+0943          daily: b.daily || def.daily,
+0944          weekly: b.weekly || def.weekly,
+0945        };
+0946      }
+0947      this._ensureBusinessPeriods();
+0948      // v0.69：Demo 鸡蛋订单交付前旧档多订单收敛为唯一 o0；交付后沿用常规补单口径
+0949      if (this.isDemoOrderLocked()) this._refreshOrders();
+0950      else if (this.player.activeOrders.length === 0 &amp;&amp; !this.orderRefreshAt) this._refreshOrders();</pre>
+  <footer class="ftr">第 19 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">0951      // 离线期间空池倒计时可能已到期，读档时立即补刷新，不让玩家对着空板干等
+0952      this._checkOrderRefresh();
+0953      this._refreshAll();
+0954      this._checkSocialDaily(); // v0.54：新档/旧档补齐摊位库存与每日计数
+0955      this._lastLevel = this.player.level;
+0956      this.pendingLevelUp = null; // 读档不算「本次升级」，不弹升级提示
+0957      this._advanceDemo();
+0958      this._suppressDemoReward = false; // v0.52：仅读档补算免奖励，之后的正常操作照常发奖
+0959      return this;
+0960    }
+0961  
+0962    /**
+0963     * 应用离线收益：结算离线期间成熟的作物与加工
+0964     *
+0965     * 原理：地块/工坊的起始时间戳是真实时间，读档时只需用「当前真实时间」刷新，
+0966     * 成熟判定自然成立，无需虚拟时间偏移。离线时长仅用于生成欢迎报告与上限提示。
+0967     *
+0968     * @param {number} savedAt 存档时间戳
+0969     */
+0970    _applyOffline(savedAt) {
+0971      const cfg = getGameConfig();
+0972      const { seconds, capped } = SaveSystem.offlineDuration(savedAt, cfg.economy.offlineCapHours);
+0973      const now = this.now();
+0974      let readyCrops = 0;
+0975      let readyWorkshop = false;
+0976      let readyFeedMill = false;
+0977      this.tiles.forEach(t =&gt; {
+0978        const before = t.state;
+0979        t.refresh(now);
+0980        if (before === TILE_STATE.GROWING &amp;&amp; t.state === TILE_STATE.READY) readyCrops++;
+0981      });
+0982      // v0.48：多队列下任意一条新完成都要进离线报告，不再只看第 1 条队列
+0983      if (this.workshop.refresh(now) &gt; 0) readyWorkshop = true;
+0984      if (this.feedMill.refresh(now) &gt; 0) readyFeedMill = true;
+0985      let readyAnimals = 0;
+0986      (this.habitats || []).forEach(h =&gt; {
+0987        const before = h.state;
+0988        h.refresh(now);
+0989        if (before === HABITAT_STATE.PRODUCING &amp;&amp; h.state === HABITAT_STATE.READY) readyAnimals++;
+0990      });
+0991      this.offlineReport = (readyCrops &gt; 0 || readyWorkshop || readyFeedMill || readyAnimals &gt; 0)
+0992        ? { readyCrops, readyWorkshop, readyFeedMill, readyAnimals, capped, seconds } : null;
+0993    }
+0994  
+0995    /**
+0996     * 当前逻辑时间（秒，真实时间）
+0997     * 正式版改为服务器时间戳即可，逻辑不变。
+0998     */
+0999    now() {
+1000      return Math.floor(Date.now() / 1000);</pre>
+  <footer class="ftr">第 20 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1001    }
+1002  
+1003    /** 刷新所有地块、工坊、饲料厂与动物舍状态 */
+1004    _refreshAll() {
+1005      const now = this.now();
+1006      this.tiles.forEach(t =&gt; t.refresh(now));
+1007      this.workshop.refresh(now);
+1008      this.feedMill.refresh(now);
+1009      (this.habitats || []).forEach(h =&gt; h.refresh(now));
+1010    }
+1011  
+1012    /* ==================== 五步 Demo 流程（GDD v0.4 §12.1）==================== */
+1013  
+1014    /**
+1015     * v0.22：锁地块设定已删除，全部地块初始即可播种。
+1016     * 保留本方法只为兼容外部旧调用/测试，恒返回 true。
+1017     */
+1018    isTileUnlocked() {
+1019      return true;
+1020    }
+1021  
+1022    /**
+1023     * v0.22：往 tiles 数组末尾追加真实可耕地（种植块落地与旧建造入口共用）。
+1024     * 新地块 index 自增、默认坐标沿等距网格继续延伸，立即可播种/命中/重摆/存档。
+1025     * @param {number} count 新增块数
+1026     * @returns {Array&lt;number&gt;} 新地块的 index 列表
+1027     */
+1028    _appendTiles(count) {
+1029      const cap = getGameConfig().demo.maxTiles || 24;
+1030      const added = Math.max(0, Math.min(count, cap - this.tiles.length));
+1031      const indices = [];
+1032      for (let i = 0; i &lt; added; i++) {
+1033        const idx = this.tiles.length;
+1034        this.tiles.push(new FarmTile(idx, this._defaultTileCoords(idx)));
+1035        indices.push(idx);
+1036      }
+1037      this.unlockedTiles = this.tiles.length; // 统计字段恒等于实际地块数
+1038      return indices;
+1039    }
+1040  
+1041    /**
+1042     * 建造田地（v0.60 STEP6，旧称种植块）：扣金币，真正新增 N 块可耕地
+1043     * @returns {{ok:boolean, msg:string}}
+1044     */
+1045    buildPlot() {
+1046      const cfg = getBuildConfig('plot');
+1047      const cap = getGameConfig().demo.maxTiles || 24;
+1048      if (this.tiles.length &gt;= cap) return { ok: false, msg: '耕地已达上限' };
+1049      if (this.player.gold &lt; cfg.cost) return { ok: false, msg: `建造田地需要 ${cfg.cost} 金币` };
+1050      this.player.gold -= cfg.cost;</pre>
+  <footer class="ftr">第 21 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1051      const indices = this._appendTiles(cfg.unlockTiles ?? 1);
+1052      this._bumpDemo('builtPlot');
+1053      this._notify();
+1054      return { ok: true, msg: `田地落成！新增 ${indices.length} 块耕地`, tileIndices: indices };
+1055    }
+1056  
+1057    /**
+1058     * 土地扩建（STEP3 前半）：v0.22 改为清理农场的树/石障碍，扩大可建造区域。
+1059     * 已清理的障碍 ID 存 clearedObstacles，canPlaceAt/canMoveTo 据此放开禁放圈。
+1060     * @returns {{ok:boolean, msg:string}}
+1061     */
+1062    expandLand() {
+1063      const demoCfg = getDemoConfig();
+1064      if (this.demo.flags.expanded) return { ok: false, msg: '农场已清理完毕' };
+1065      if (!this.demo.flags.builtPlot) return { ok: false, msg: '请先建造种植块' };
+1066      if (this.player.gold &lt; demoCfg.expandCost) return { ok: false, msg: `清理农场需要 ${demoCfg.expandCost} 金币` };
+1067      const obstacles = getPlacementConfig().clearableObstacles || [];
+1068      const remaining = obstacles.filter(o =&gt; !this.clearedObstacles.includes(o.id));
+1069      if (remaining.length === 0) return { ok: false, msg: '没有需要清理的障碍了' };
+1070      this.player.gold -= demoCfg.expandCost;
+1071      this.clearedObstacles = obstacles.map(o =&gt; o.id);
+1072      this._bumpDemo('expanded');
+1073      this._notify();
+1074      return { ok: true, msg: `清理完成！移走 ${remaining.length} 处树石，可建造区域扩大`, cleared: remaining.length };
+1075    }
+1076  
+1077    /** v0.22：指定世界点是否落在「未清理障碍」的禁放圈内 */
+1078    isBlockedByObstacle(wx, wy) {
+1079      return (getPlacementConfig().clearableObstacles || []).some(o =&gt;
+1080        !this.clearedObstacles.includes(o.id) &amp;&amp; Math.hypot(wx - o.cx, wy - o.cy) &lt; o.r);
+1081    }
+1082  
+1083    // ===== v0.78 P0-B：长线清障系统（与 Demo expandLand 完全隔离）=====
+1084  
+1085    /** 未清理的长线障碍列表（供渲染画热区/美术） */
+1086    getRemainingLongTermObstacles() {
+1087      const cleared = new Set(this.clearedLongTermObstacles);
+1088      return getLongTermObstacles().filter(o =&gt; !cleared.has(o.id));
+1089    }
+1090  
+1091    /** 长线清障总进度 */
+1092    getExpansionProgress() {
+1093      const total = getLongTermObstacles().length;
+1094      const cleared = this.clearedLongTermObstacles.length;
+1095      return { total, cleared, remaining: total - cleared, percent: total ? cleared / total : 0 };
+1096    }
+1097  
+1098    /**
+1099     * 点击障碍后的状态视图：类型/工具/持有量/所需滑动次数/是否可清。
+1100     * 未知障碍返回 null。</pre>
+  <footer class="ftr">第 22 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1101     */
+1102    getObstacleView(id) {
+1103      const o = getLongTermObstacles().find(x =&gt; x.id === id);
+1104      if (!o) return null;
+1105      if (this.clearedLongTermObstacles.includes(id)) return { ...o, cleared: true, canClear: false };
+1106      const kind = getObstacleKind(o.kind) || {};
+1107      const have = this.player.getGood(o.tool);
+1108      return {
+1109        ...o,
+1110        kindName: kind.name || o.kind,
+1111        icon: kind.icon || '🪨',
+1112        toolName: kind.toolName || o.tool,
+1113        swipes: kind.swipes || 2,
+1114        have,
+1115        canClear: have &gt;= 1,
+1116        cleared: false,
+1117        reason: have &gt;= 1 ? '' : `需要 ${kind.toolName || o.tool} ×1（高级订单/交易获得）`,
+1118      };
+1119    }
+1120  
+1121    /**
+1122     * 滑动清理完成：校验工具 → 扣 1 工具 → 标记障碍已清 → 释放禁放圈。
+1123     * 工具专一匹配（每种障碍只吃对应工具），工具不可生产。
+1124     * @param {string} id 障碍 ID
+1125     * @returns {{ok:boolean,msg:string}}
+1126     */
+1127    clearLongTermObstacle(id) {
+1128      const view = this.getObstacleView(id);
+1129      if (!view) return { ok: false, msg: '障碍不存在' };
+1130      if (view.cleared) return { ok: false, msg: '该障碍已清理' };
+1131      if (!view.canClear) return { ok: false, msg: view.reason };
+1132      this.player.removeGood(view.tool, 1);
+1133      this.clearedLongTermObstacles.push(id);
+1134      this._notify();
+1135      trackEvent('obstacle_clear', { kind: view.kind, tool: view.tool });
+1136      const p = this.getExpansionProgress();
+1137      return { ok: true, msg: `清理完成！${view.kindName}已移除（进度 ${p.cleared}/${p.total}）`, tool: view.tool };
+1138    }
+1139  
+1140    // ===== v0.78 P0-C：仓储双材料升级 =====
+1141  
+1142    /** 取某存储当前等级与容量 */
+1143    getStorageLevel(store) { return this.storageLevels?.[store] || 1; }
+1144  
+1145    /** 取某存储下一级升级视图（成本/是否可升/缺料提示），满级返回 null */
+1146    getStorageUpgradeView(store) {
+1147      const cfg = getStorageUpgrades()[store];
+1148      if (!cfg) return null;
+1149      const cur = this.getStorageLevel(store);
+1150      // levels[0]=Lv1 初始(null)；levels[N-1] 是升到 LvN 的成本；满级 = levels.length</pre>
+  <footer class="ftr">第 23 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1151      const maxLv = cfg.levels.length;
+1152      if (cur &gt;= maxLv) return { store, level: cur, maxLevel: maxLv, maxed: true, canUpgrade: false };
+1153      const cost = cfg.levels[cur]; // 升到 Lv(cur+1) 的成本
+1154      const missingGoods = {};
+1155      for (const [g, n] of Object.entries(cost.goods)) {
+1156        const short = n - this.player.getGood(g);
+1157        if (short &gt; 0) missingGoods[g] = short;
+1158      }
+1159      const goldShort = cost.gold - this.player.gold;
+1160      const canUpgrade = goldShort &lt;= 0 &amp;&amp; Object.keys(missingGoods).length === 0;
+1161      let reason = '';
+1162      if (goldShort &gt; 0) reason = `还缺 ${goldShort} 金币`;
+1163      else if (Object.keys(missingGoods).length) {
+1164        reason = '还缺 ' + Object.entries(missingGoods).map(([g, n]) =&gt; `${g}×${n}`).join('、');
+1165      }
+1166      return {
+1167        store, level: cur, targetLevel: cur + 1, maxLevel: maxLv, maxed: false,
+1168        newCapacity: cost.capacity, gold: cost.gold, goods: { ...cost.goods },
+1169        missingGoods, goldShort, canUpgrade, reason,
+1170      };
+1171    }
+1172  
+1173    /** 执行仓储升级：校验金币 + 全部材料，扣除后等级 +1（容量由 Player.getCapacity 读等级） */
+1174    upgradeStorage(store) {
+1175      const view = this.getStorageUpgradeView(store);
+1176      if (!view) return { ok: false, msg: '存储类型不存在' };
+1177      if (view.maxed) return { ok: false, msg: '已是最高等级' };
+1178      if (!view.canUpgrade) return { ok: false, msg: view.reason };
+1179      this.player.gold -= view.gold;
+1180      for (const [g, n] of Object.entries(view.goods)) this.player.removeGood(g, n);
+1181      this.storageLevels[store] = view.targetLevel;
+1182      this.player.storageLevels = { ...this.storageLevels }; // 容量读取的唯一源在 Player
+1183      this._notify();
+1184      trackEvent('storage_upgrade', { store, level: view.targetLevel });
+1185      const label = store === 'granary' ? '粮仓' : '仓库';
+1186      return {
+1187        ok: true,
+1188        msg: `${label}升级到 Lv${view.targetLevel}！容量提升至 ${view.newCapacity}`,
+1189        level: view.targetLevel, capacity: view.newCapacity,
+1190      };
+1191    }
+1192  
+1193    /**
+1194     * 建造加工坊（STEP3 后半）：扩建后才能建，落成后开启加工与加工订单
+1195     * @returns {{ok:boolean, msg:string}}
+1196     */
+1197    buildWorkshop() {
+1198      const cfg = getBuildConfig('workshop');
+1199      if (this.demo.flags.builtWorkshop) return { ok: false, msg: '加工坊已经建好了' };
+1200      if (!this.demo.flags.expanded) return { ok: false, msg: '需要先清理农场障碍' };</pre>
+  <footer class="ftr">第 24 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1201      if (this.player.gold &lt; cfg.cost) return { ok: false, msg: `建造加工坊需要 ${cfg.cost} 金币` };
+1202      this.player.gold -= cfg.cost;
+1203      this._bumpDemo('builtWorkshop');
+1204      this._notify();
+1205      return { ok: true, msg: '加工坊落成！可以加工物资了' };
+1206    }
+1207  
+1208    /**
+1209     * 获取建造列表视图（UI 灰显与逻辑校验共用一个来源）
+1210     * @returns {Array&lt;{id:string,name:string,cost:number,available:boolean,reason:string,done:boolean}&gt;}
+1211     */
+1212    getBuildViews() {
+1213      const demoCfg = getDemoConfig();
+1214      const cap = getGameConfig().demo.maxTiles || 24;
+1215      const plotCfg = getBuildConfig('plot');
+1216      const wsCfg = getBuildConfig('workshop');
+1217      const make = (id, name, cost, available, reason, done) =&gt; ({ id, name, cost, available, reason, done });
+1218      return [
+1219        make('plot', plotCfg.name, plotCfg.cost,
+1220          this.tiles.length &lt; cap &amp;&amp; this.player.gold &gt;= plotCfg.cost,
+1221          this.tiles.length &gt;= cap ? '耕地已满' : '金币不足',
+1222          this.demo.flags.builtPlot),
+1223        make('expand', '清理农场', demoCfg.expandCost,
+1224          !this.demo.flags.expanded &amp;&amp; this.demo.flags.builtPlot &amp;&amp; this.player.gold &gt;= demoCfg.expandCost,
+1225          this.demo.flags.expanded ? '已清理'
+1226            : (!this.demo.flags.builtPlot ? '需先建田地' : (this.player.gold &lt; demoCfg.expandCost ? '金币不足' : '')),
+1227          this.demo.flags.expanded),
+1228        make('workshop', wsCfg.name, wsCfg.cost,
+1229          !this.demo.flags.builtWorkshop &amp;&amp; this.demo.flags.expanded &amp;&amp; this.player.gold &gt;= wsCfg.cost,
+1230          this.demo.flags.builtWorkshop ? '已建成'
+1231            : (!this.demo.flags.expanded ? '需先清理农场' : (this.player.gold &lt; wsCfg.cost ? '金币不足' : '')),
+1232          this.demo.flags.builtWorkshop),
+1233      ];
+1234    }
+1235  
+1236    /* ==================== 建造系统 v0.7：商店购买 + 场景放置 + 长按重摆 ==================== */
+1237  
+1238    /** 是否已放置了某种 effect 的建筑（workshop 还需兼容旧存档 flags；feedmill 只看实物） */
+1239    _hasPlacedEffect(effect) {
+1240      if (effect === 'workshop' &amp;&amp; this.demo.flags.builtWorkshop) return true;
+1241      return this.placedBuildings.some(b =&gt; getShopItem(b.shopId)?.effect === effect);
+1242    }
+1243  
+1244    /** 已被场景建筑绑定的动物栏位索引集合 */
+1245    _boundSlots() {
+1246      const set = new Set();
+1247      for (const b of this.placedBuildings) if (Number.isInteger(b.slot)) set.add(b.slot);
+1248      return set;
+1249    }
+1250  </pre>
+  <footer class="ftr">第 25 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1251    /** 未被建筑占用、且处于空态的动物栏位（养殖建筑落地时申请） */
+1252    _freeShelterSlot() {
+1253      const bound = this._boundSlots();
+1254      return this.habitats.find(h =&gt; h.state === HABITAT_STATE.EMPTY &amp;&amp; !bound.has(h.index)) || null;
+1255    }
+1256  
+1257    /**
+1258     * v0.46：某类动物可入住的围栏候选（预览与提交共用）。
+1259     * 一栋围栏可容纳同类多只（鸡舍 7），因此判据从「栏位是否空」改为「是否满容 / 是否混养」。
+1260     */
+1261    _animalTargets(animalId) {
+1262      const capacity = getAnimal(animalId)?.capacity ?? 1;
+1263      return this.placedBuildings
+1264        .filter(b =&gt; getShopItem(b.shopId)?.shelterFor === animalId)
+1265        .map(b =&gt; {
+1266          const h = Number.isInteger(b.slot) ? this.habitats[b.slot] : null;
+1267          let reason = '';
+1268          if (!h) reason = '养殖围栏栏位异常';
+1269          else if (h.animals.length &gt;= capacity) reason = '围栏已满';
+1270          else if (h.animals.length &amp;&amp; h.animals[0].animalId !== animalId) reason = '这栋围栏只养同类动物';
+1271          return { building: b, slot: h, ok: !reason, reason };
+1272        });
+1273    }
+1274  
+1275    /**
+1276     * v0.46：动物商品在世界坐标处的落点判定。
+1277     * 必须命中对应类型的围栏（世界矩形与渲染热区一致），错配/空地/满容均不成交。
+1278     * @returns {{ok:boolean, reason:string, building?:object, slot?:object}}
+1279     */
+1280    findAnimalTarget(shopId, wx, wy) {
+1281      const item = getShopItem(shopId);
+1282      if (!item || item.effect !== 'animal') return { ok: false, reason: '不是动物商品' };
+1283      if (!Number.isFinite(wx) || !Number.isFinite(wy)) return { ok: false, reason: '落点无效' };
+1284      // v0.46：围栏比旧小屋宽，命中矩形同步放大（与 RenderSystem 注册的热区同源）
+1285      const inRect = (b) =&gt; wx &gt;= b.cx - 66 &amp;&amp; wx &lt;= b.cx + 66 &amp;&amp; wy &gt;= b.cy - 52 &amp;&amp; wy &lt;= b.cy + 52;
+1286      const candidates = this._animalTargets(item.animalId);
+1287      let best = null;
+1288      for (const t of candidates) {
+1289        if (!inRect(t.building)) continue;
+1290        const dist = Math.hypot(wx - t.building.cx, wy - t.building.cy);
+1291        if (!best || dist &lt; best.dist) best = { ...t, dist };
+1292      }
+1293      if (best) {
+1294        if (!best.ok) return { ok: false, reason: best.reason, building: best.building, slot: best.slot };
+1295        return { ok: true, reason: '', building: best.building, slot: best.slot };
+1296      }
+1297      // 命中了别的类型建筑 → 给出更精确的错配提示
+1298      const wrong = this.placedBuildings.some(b =&gt; inRect(b) &amp;&amp; getShopItem(b.shopId)?.effect === 'shelter');
+1299      return {
+1300        ok: false,</pre>
+  <footer class="ftr">第 26 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1301        reason: wrong ? `${getAnimal(item.animalId)?.animal || '动物'}不能住进这个养殖舍` : '请把动物拖到对应的养殖建筑上',
+1302      };
+1303    }
+1304  
+1305    /**
+1306     * 商店条目的可购买视图（逻辑层唯一口径，UI 灰显与直接调用共用）
+1307     * @param {string|null} categoryId 建筑分类ID；null=全部分类
+1308     */
+1309    getShopViews(categoryId = null) {
+1310      const lv = this.player.level;
+1311      const cap = getGameConfig().demo.maxTiles || 24; // v0.22：上限改为动态新增耕地数
+1312      return Object.values(getShopItems())
+1313        .filter(item =&gt; !categoryId || item.category === categoryId)
+1314        .map(item =&gt; {
+1315          let reason = '';
+1316          if (!isUnlocked('shopItem', item.id, lv)) reason = `需 ${getUnlockLevel('shopItem', item.id)} 级`;
+1317          else if (this.player.gold &lt; item.cost) reason = '金币不足';
+1318          else if (item.effect === 'tiles' &amp;&amp; this.tiles.length &gt;= cap) reason = '耕地已满';
+1319          else if (item.effect === 'expand') {
+1320            // v0.52：清障扩建是可直接点击执行的「服务型商品」，不进放置模式
+1321            reason = this.demo.flags.expanded ? '已清理'
+1322              : (!this.demo.flags.builtPlot ? '需先建田地' : (this.player.gold &lt; item.cost ? '金币不足' : ''));
+1323          }
+1324          else if (item.effect === 'workshop' &amp;&amp; this._hasPlacedEffect('workshop')) reason = '已建成';
+1325          else if (item.effect === 'feedmill' &amp;&amp; this._hasPlacedEffect('feedmill')) reason = '已建成';
+1326          else if (item.effect === 'shelter' &amp;&amp; !this._freeShelterSlot()
+1327            &amp;&amp; !['apiary', 'silkwormHouse'].includes(item.id)) reason = '没有空余栏位';
+1328          else if (item.effect === 'animal') {
+1329            const targets = this._animalTargets(item.animalId);
+1330            reason = targets.length === 0 ? '需先建造对应养殖建筑'
+1331              : (targets.some(t =&gt; t.ok) ? '' : (targets[0]?.reason || '围栏已满'));
+1332          }
+1333          return { ...item, available: !reason, reason };
+1334        });
+1335    }
+1336  
+1337    /** 该商店条目是否为「种植块」（新增耕地、需要吸附到田格的一类） */
+1338    _isPlotItem(shopId) {
+1339      const item = getShopItem(shopId);
+1340      return !!item &amp;&amp; (item.effect === 'tiles' || item.id === 'plot');
+1341    }
+1342  
+1343    /**
+1344     * 世界坐标是否可放置建筑（与渲染预览共用的唯一合法判定）。
+1345     * 禁放：世界边界外 / 核心农田 / 固定建筑 / 主屋与湖区 / T 字横路 / 已放置建筑。
+1346     * @param {number} wx 世界X
+1347     * @param {number} wy 世界Y
+1348     * @param {number|null} excludeUid 重摆时排除自身
+1349     * @param {boolean} isPlot 是否为种植块：改用田格 L1 判重，允许吸附到相邻空格
+1350     */</pre>
+  <footer class="ftr">第 27 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1351    canPlaceAt(wx, wy, excludeUid = null, isPlot = false) {
+1352      if (!Number.isFinite(wx) || !Number.isFinite(wy)) return false;
+1353      const cfg = getGameConfig();
+1354      const world = cfg.world;
+1355      if (wx &lt; world.minX + 40 || wx &gt; world.minX + world.width - 40) return false;
+1356      if (wy &lt; world.minY + 40 || wy &gt; world.minY + world.height - 40) return false;
+1357  
+1358      // v0.18：每块农田都是独立可移动单元，禁放区按地块「当前坐标」动态计算。
+1359      // 普通建筑用扩大的菱形（半宽/半高各 +30）覆盖田缝，避免卡进缝隙；
+1360      // v0.19 种植块要贴着田格摆放，改用与地块一致的 L1 判重，只有同格才算占用。
+1361      const p = isoParams(cfg.iso);
+1362      const padX = p.halfW + 30, padY = p.halfH + 30;
+1363      for (const tile of this.tiles) {
+1364        if (isPlot) {
+1365          if (Math.abs(wx - tile.cx) / p.halfW + Math.abs(wy - tile.cy) / p.halfH &lt; 1.15) return false;
+1366        } else if (Math.abs(wx - tile.cx) / padX + Math.abs(wy - tile.cy) / padY &lt; 1) return false;
+1367      }
+1368  
+1369      // 场景默认建筑（粮仓/仓库/订单板）按运行时位置判定；商店是左下角 UI 按钮，不占场景空间
+1370      const gap = getPlacementConfig().minGap || 64;
+1371      // v0.77：workshop 固定入口已移除，不再占用不可见的禁放位
+1372      for (const key of ['granary', 'barn', 'orderBoard']) {
+1373        const prop = this.getPropPosition(key);
+1374        if (prop &amp;&amp; Math.hypot(wx - prop.cx, wy - prop.cy) &lt; gap) return false;
+1375      }
+1376  
+1377      // 场景硬禁放区（主屋、湖区）；主屋移动后其禁放圈随行（v0.32）
+1378      for (const zone of this._noBuildZones()) {
+1379        const dx = (wx - zone.x) / zone.rx, dy = (wy - zone.y) / zone.ry;
+1380        if (dx * dx + dy * dy &lt; 1) return false;
+1381      }
+1382      // v0.22：未清理的树/石障碍形成禁放圈，扩建清理后放开
+1383      if (this.isBlockedByObstacle(wx, wy)) return false;
+1384      // T 字横路：v0.34 道路平移后世界坐标 y ≈ 0.5x + 433.5（定稿 y=0.5x+484，减原点后换算）
+1385      if (Math.abs(wy - (0.5 * wx + 433.5)) &lt; (getPlacementConfig().roadBand || 20)) return false;
+1386  
+1387      // 已放置建筑互不重叠；种植块与种植块之间同样按田格 L1 判重，才能首尾相接
+1388      for (const b of this.placedBuildings) {
+1389        if (b.uid === excludeUid) continue;
+1390        if (isPlot &amp;&amp; this._isPlotItem(b.shopId)) {
+1391          if (Math.abs(wx - b.cx) / p.halfW + Math.abs(wy - b.cy) / p.halfH &lt; 1.15) return false;
+1392        } else if (Math.hypot(wx - b.cx, wy - b.cy) &lt; gap) {
+1393          return false;
+1394        }
+1395      }
+1396      return true;
+1397    }
+1398  
+1399    /**
+1400     * 从商店购买并放置建筑：仅在落点合法时扣费与生效（拖到非法位置=取消，不扣钱）。</pre>
+  <footer class="ftr">第 28 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1401     * @returns {{ok:boolean, msg:string, uid?:number}}
+1402     */
+1403    placeBuilding(shopId, wx, wy) {
+1404      const item = getShopItem(shopId);
+1405      if (!item) return { ok: false, msg: '未知商店条目' };
+1406      const view = this.getShopViews().find(v =&gt; v.id === shopId);
+1407      if (!view || !view.available) return { ok: false, msg: view?.reason || '当前无法购买' };
+1408  
+1409      // v0.46：动物不落在空地——必须拖到对应围栏上，满容前都可继续入住。
+1410      if (item.effect === 'animal') {
+1411        const target = this.findAnimalTarget(shopId, wx, wy);
+1412        if (!target.ok) return { ok: false, msg: target.reason };
+1413        const animal = getAnimal(item.animalId);
+1414        const added = target.slot.addAnimal(
+1415          item.animalId, animal.produceTime, animal.capacity ?? 1, animal.restTime);
+1416        if (!added.ok) return { ok: false, msg: added.reason };
+1417        this.player.gold -= item.cost;
+1418        target.building.animalId = item.animalId;
+1419        this._bumpDemo('animalHoused'); // v0.53：STEP5 小鸡入住围栏
+1420        this._notify();
+1421        const count = target.slot.animals.length;
+1422        const capacity = animal.capacity ?? 1;
+1423        return {
+1424          ok: true,
+1425          msg: `${animal.animal}入住围栏（${count}/${capacity}）`,
+1426          uid: target.building.uid, slot: target.slot.index, animalUid: added.animal.uid,
+1427        };
+1428      }
+1429  
+1430      if (!this.canPlaceAt(wx, wy, null, item.effect === 'tiles')) {
+1431        return { ok: false, msg: '这里不能放置，请换个位置' };
+1432      }
+1433  
+1434      // v0.23：一次购买只新增 1 块真实可播种空地（历史版本一次 2 块）。
+1435      // 落点所见即所得，不再产生浮空装饰建筑实例。
+1436      if (item.effect === 'tiles') {
+1437        this.player.gold -= item.cost;
+1438        const cap = getGameConfig().demo.maxTiles || 24;
+1439        const p = isoParams(getGameConfig().iso);
+1440        const added = Math.min(item.unlockTiles ?? 1, cap - this.tiles.length);
+1441        // 当前配置只追加 1 块；多块配置时，其余沿等距 4 邻位找合法空格，候选顺序固定。
+1442        const spots = [{ x: wx, y: wy }];
+1443        const neighbors = [
+1444          [1, 0], [0, 1], [0, -1], [-1, 0],
+1445        ];
+1446        for (let i = 1; i &lt; added; i++) {
+1447          const prev = spots[i - 1];
+1448          let found = null;
+1449          for (const [dc, dr] of neighbors) {
+1450            const x = prev.x + (dc - dr) * p.halfW;</pre>
+  <footer class="ftr">第 29 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1451            const y = prev.y + (dc + dr) * p.halfH;
+1452            // 排除与已选落点（含主块）重叠：等距 L1 &lt; 1.15 视为同格
+1453            const overlapsPicked = spots.some(s =&gt;
+1454              Math.abs(x - s.x) / p.halfW + Math.abs(y - s.y) / p.halfH &lt; 1.15);
+1455            if (!overlapsPicked &amp;&amp; this.canPlaceAt(x, y, null, true)) { found = { x, y }; break; }
+1456          }
+1457          spots.push(found || { x: prev.x + p.halfW, y: prev.y + p.halfH });
+1458        }
+1459        // v0.22/v0.23：真正往 tiles 追加新耕地，落到吸附点即可播种
+1460        const tileIndices = this._appendTiles(added);
+1461        tileIndices.forEach((idx, i) =&gt; {
+1462          const tile = this.tiles[idx];
+1463          tile.cx = spots[i].x;
+1464          tile.cy = spots[i].y;
+1465          tile.fromPlot = true;
+1466        });
+1467        this._bumpDemo('builtPlot');
+1468        this._notify();
+1469        return {
+1470          ok: true, msg: `${item.name}已放置 · 新增 ${tileIndices.length} 块耕地`,
+1471          uid: null, tileIndices,
+1472        };
+1473      }
+1474  
+1475      // 其它建筑：扣费 + 生成实例
+1476      this.player.gold -= item.cost;
+1477      const uid = this._nextBuildingUid++;
+1478      const placed = { uid, shopId, cx: wx, cy: wy };
+1479      if (item.effect === 'workshop') {
+1480        this._bumpDemo('builtWorkshop');
+1481      } else if (item.effect === 'feedmill') {
+1482        this._bumpDemo('builtFeedmill'); // v0.53：STEP5 饲料厂落成
+1483      } else if (item.effect === 'shelter') {
+1484        // v0.21：养殖建筑落地只申请栏位，不自带动物；动物需从「动物」分页另购并拖入。
+1485        if (shopId === 'chicken') this._bumpDemo('builtCoop'); // v0.53：STEP5 鸡舍落成
+1486        let slot = this._freeShelterSlot();
+1487        // v0.80：蜜蜂/蚕是长线新增养殖链。初始 3 个栏位留给鸡/牛/羊，新建筑按需申请新栏位，
+1488        // 不改变既有 3 槽旧档的栏位语义，也不影响「普通栏位已满」的灰显口径。
+1489        if (!slot &amp;&amp; ['apiary', 'silkwormHouse'].includes(shopId)) {
+1490          slot = new AnimalHabitat(this.habitats.length);
+1491          this.habitats.push(slot);
+1492        }
+1493        if (!slot) {
+1494          this.player.gold += item.cost; // 兜底回滚：栏位在校验后异常变化
+1495          return { ok: false, msg: '没有空余动物栏位' };
+1496        }
+1497        placed.slot = slot.index;
+1498        placed.animalId = null;
+1499      }
+1500      this.placedBuildings.push(placed);</pre>
+  <footer class="ftr">第 30 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1501    if (cached?.source === 'cloud') return cached;
+1502    if (!isCloudEnabled()) return null;
+1503  
+1504    const guestUid = readStore(LOCAL_UID_KEY);
+1505    clearCache();
+1506    const fresh = await login();
+1507    if (fresh?.source === 'cloud') {
+1508      return { ...fresh, legacyUid: guestUid || '' };
+1509    }
+1510  
+1511    // 云登录失败：把原游客 uid 写回，保证身份稳定
+1512    if (guestUid) writeStore(LOCAL_UID_KEY, guestUid);
+1513    _lastResult = localIdentity();
+1514    return null;
+1515  }
+1516  
+1517  /** 只读诊断：设置面板 / 测试 / 交付文档核对当前登录模式（不回显 openid） */
+1518  export function getStatus() {
+1519    const c = cfg();
+1520    return {
+1521      cloudEnabled: isCloudEnabled(),
+1522      cloudApi: hasCloudApi(),
+1523      initialized: _cloudInited,
+1524      functionName: 'hfLogin',
+1525      env: c.cloud?.env || '(DYNAMIC_CURRENT_ENV)',
+1526      cached: !!getCachedIdentity(),
+1527      source: _lastResult?.source || 'none',
+1528      accountId: _lastResult?.accountId || '',
+1529      playerId: _lastResult?.playerId || '',
+1530      hasOpenId: !!_lastResult?.openid,
+1531    };
+1532  }
+1533  
+1534  /** 测试用：重置内存状态（不动本地缓存，避免污染真实存档） */
+1535  export function reset() {
+1536    _cloudInited = false;
+1537    _inflight = null;
+1538    _lastResult = null;
+1539  }
+1540  
+1541  export default {
+1542    hasCloudApi, isCloudEnabled, ensureCloud, getCachedIdentity, toCacheIdentity, clearCache,
+1543    login, syncProfile, upgradeGuestToWechat, getStatus, reset,
+1544  };
+1545  ----- src/services/CloudSaveService.js (230 lines) -----
+1546  /**
+1547   * v0.92 云存档同步层
+1548   *
+1549   * 目标：玩家完整存档（player/tiles/工坊/动物舍/Demo/社交/经营）同时存在本地与云端。
+1550   * 本地仍为第一写入方：离线、云函数未部署、浏览器预览都能正常玩；云端只做跨设备备份与恢复。</pre>
+  <footer class="ftr">第 31 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1551   *
+1552   * 冲突口径：version 乐观锁（微信接入 AI 手册 §4.2）。
+1553   *  - 启动：限时拉取云档；云更新 → 落地本地并用它初始化；本地更新 → 回传云端；
+1554   *  - 运行：每次本地自动存档后按 60s 节流上传；切后台 / 退出前强制上传；
+1555   *  - save 必须带回本次启动读到的 baseVersion；版本不一致云端返回 409 + 云端档，
+1556   *    客户端做「本地 / 云端 / 上次服务端档」三方合并后重试一次，绝不静默覆盖任一设备的进度。
+1557   *  - 尚未升级的旧云函数不返回 version，此时自动退回 savedAt 新者胜的兼容路径。
+1558   *
+1559   * 所有异常都吞掉并写进 getStatus()，绝不阻塞首帧或主循环。
+1560   * 读写走已部署的 hfLogin（action=load/save），不依赖新建云函数。
+1561   */
+1562  
+1563  import AuthService from './AuthService.js';
+1564  import SaveSystem from '../system/SaveSystem.js';
+1565  
+1566  const RESTORE_TIMEOUT_MS = 1500;
+1567  const BACKUP_INTERVAL_MS = 60 * 1000;
+1568  
+1569  let _lastBackupAt = 0;
+1570  let _inflight = null;
+1571  let _lastResult = { reason: 'not-started' };
+1572  let _lastCloudSave = null;  // 上次读到的服务端档（三方合并的 base）
+1573  let _lastVersion = 0;       // 上次读到的 version
+1574  
+1575  /**
+1576   * 三方合并：本地 / 云端 / 上次服务端档。
+1577   * - 本地没变 → 用云端；云端没变 → 用本地；
+1578   * - 双方都改：对象递归合并，数值取较大值（资源/计数不回退），数组与其他类型本地优先；
+1579   * - savedAt 取最新，version 由服务端重新分配，不由客户端拼装。
+1580   */
+1581  export function mergeThreeWay(local, cloud, base) {
+1582    if (!cloud) return local || null;
+1583    if (!local) return cloud;
+1584    const same = (a, b) =&gt; JSON.stringify(a) === JSON.stringify(b);
+1585    const merge = (l, c, b) =&gt; {
+1586      if (same(l, c)) return l;
+1587      if (b !== undefined &amp;&amp; same(l, b)) return c;
+1588      if (b !== undefined &amp;&amp; same(c, b)) return l;
+1589      if (typeof l === 'number' &amp;&amp; typeof c === 'number'
+1590        &amp;&amp; Number.isFinite(l) &amp;&amp; Number.isFinite(c)) return Math.max(l, c);
+1591      if (Array.isArray(l) &amp;&amp; Array.isArray(c)) return l;
+1592      if (l &amp;&amp; c &amp;&amp; typeof l === 'object' &amp;&amp; typeof c === 'object'
+1593        &amp;&amp; !Array.isArray(l) &amp;&amp; !Array.isArray(c)) {
+1594        const out = { ...c };
+1595        for (const key of Object.keys(l)) out[key] = merge(l[key], c[key], b?.[key]);
+1596        return out;
+1597      }
+1598      return l;
+1599    };
+1600    const merged = merge(local, cloud, base || undefined);</pre>
+  <footer class="ftr">第 32 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1601    merged.savedAt = Math.max(Number(cloud.savedAt) || 0, Number(local.savedAt) || 0);
+1602    delete merged.version;
+1603    return merged;
+1604  }
+1605  
+1606  /** 给 Promise 加软超时；超时返回 sentinel，不改写底层请求 */
+1607  function withTimeout(promise, ms) {
+1608    let timer = null;
+1609    const timeout = new Promise((resolve) =&gt; {
+1610      timer = setTimeout(() =&gt; resolve({ __timeout: true }), ms);
+1611    });
+1612    return Promise.race([promise, timeout]).then((value) =&gt; {
+1613      clearTimeout(timer);
+1614      return value;
+1615    });
+1616  }
+1617  
+1618  function mark(result) {
+1619    _lastResult = { ...result, at: Date.now() };
+1620    return result;
+1621  }
+1622  
+1623  /** 调用 hfLogin 的 load/save action；微信 callFunction 是回调式 API，失败一律 resolve(null) */
+1624  function callCloud(action, data = {}) {
+1625    return new Promise((resolve) =&gt; {
+1626      if (!AuthService.ensureCloud()) return resolve(null);
+1627      try {
+1628        wx.cloud.callFunction({
+1629          name: 'hfLogin',
+1630          data: { action, ...data },
+1631          success: (res) =&gt; resolve(res?.result ?? null),
+1632          fail: () =&gt; resolve(null),
+1633        });
+1634      } catch (err) {
+1635        resolve(null);
+1636      }
+1637    });
+1638  }
+1639  
+1640  /**
+1641   * 启动恢复：读取云档并与本地比较。
+1642   * @param {{timeoutMs?:number}} options 软超时，默认 1500ms
+1643   * @returns {Promise&lt;{ok:boolean, applied:boolean, reason:string, save?:Object, savedAt?:number}&gt;}
+1644   */
+1645  export async function restore(options = {}) {
+1646    const timeoutMs = Number(options.timeoutMs) || RESTORE_TIMEOUT_MS;
+1647    if (!AuthService.isCloudEnabled()) return mark({ ok: false, applied: false, reason: 'cloud-off' });
+1648  
+1649    let identity = null;
+1650    try {</pre>
+  <footer class="ftr">第 33 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1651      identity = await withTimeout(AuthService.login(), timeoutMs);
+1652    } catch (err) { /* 登录异常按本地身份处理 */ }
+1653    if (identity?.source !== 'cloud') {
+1654      return mark({ ok: false, applied: false, reason: 'local-identity' });
+1655    }
+1656  
+1657    const res = await withTimeout(callCloud('load'), timeoutMs);
+1658    if (!res || res.ok !== true) {
+1659      return mark({ ok: false, applied: false, reason: res?.__timeout ? 'timeout' : 'cloud-error' });
+1660    }
+1661    if (!res.exists || !res.save?.player) {
+1662      _lastCloudSave = null;
+1663      _lastVersion = 0;
+1664      return mark({ ok: true, exists: false, applied: false, reason: 'empty' });
+1665    }
+1666  
+1667    const cloudSave = res.save;
+1668    _lastCloudSave = cloudSave;
+1669    _lastVersion = Number(res.version) || 0;
+1670    const cloudAt = Number(res.savedAt) || Number(cloudSave.savedAt) || 0;
+1671    const localSave = SaveSystem.load();
+1672    const localAt = Number(localSave?.savedAt) || 0;
+1673  
+1674    if (localSave &amp;&amp; localAt &gt; cloudAt) {
+1675      // 本地有云上没有的进度（断网期间/新设备首次登录）：回传，不动当前本地档
+1676      backupPayload(localSave, { force: true }).catch(() =&gt; {});
+1677      return mark({ ok: true, exists: true, applied: false, reason: 'local-newer', cloudAt, localAt });
+1678    }
+1679    if (localAt === cloudAt) {
+1680      return mark({ ok: true, exists: true, applied: false, reason: 'up-to-date', savedAt: cloudAt });
+1681    }
+1682  
+1683    // 云端更新：写回本地缓存，交由 Game.start 用它初始化内存态
+1684    const save = { ...cloudSave, savedAt: cloudAt || cloudSave.savedAt };
+1685    SaveSystem.writePayload(save);
+1686    return mark({ ok: true, exists: true, applied: true, reason: 'cloud-newer', save, savedAt: cloudAt });
+1687  }
+1688  
+1689  /** 上传一份已组装好的 payload；节流与串行都在这里 */
+1690  function backupPayload(payload, { force = false } = {}) {
+1691    if (!AuthService.isCloudEnabled() || !payload?.player) {
+1692      return Promise.resolve(mark({ ok: false, reason: 'not-ready' }));
+1693    }
+1694    const now = Date.now();
+1695    if (!force &amp;&amp; now - _lastBackupAt &lt; BACKUP_INTERVAL_MS) {
+1696      return Promise.resolve(mark({ ok: false, reason: 'throttled' }));
+1697    }
+1698    if (_inflight) {
+1699      if (!force) return Promise.resolve(mark({ ok: false, reason: 'inflight' }));
+1700      return _inflight.catch(() =&gt; {}).then(() =&gt; backupPayload(payload, { force: true }));</pre>
+  <footer class="ftr">第 34 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1701    }
+1702  
+1703    _lastBackupAt = now;
+1704    _inflight = (async () =&gt; {
+1705      const identity = await AuthService.login();
+1706      if (identity?.source !== 'cloud') return mark({ ok: false, reason: 'local-identity' });
+1707  
+1708      let finalPayload = payload;
+1709      let res = await callCloud('save', { save: finalPayload, baseVersion: _lastVersion });
+1710      let merged = false;
+1711  
+1712      if (res?.conflict) {
+1713        // 409：别的设备先写了。三方合并后带云端最新版本重试一次。
+1714        merged = true;
+1715        finalPayload = mergeThreeWay(payload, res.cloudSave, _lastCloudSave);
+1716        SaveSystem.writePayload(finalPayload);
+1717        _lastCloudSave = res.cloudSave;
+1718        _lastVersion = Number(res.cloudVersion) || 0;
+1719        res = await callCloud('save', { save: finalPayload, baseVersion: _lastVersion });
+1720        if (res?.conflict) {
+1721          return mark({ ok: false, reason: 'merge-conflict', cloudVersion: res.cloudVersion });
+1722        }
+1723      }
+1724  
+1725      if (!res || res.ok !== true) return mark({ ok: false, reason: 'cloud-error' });
+1726      if (Number.isFinite(Number(res.version))) _lastVersion = Number(res.version);
+1727      _lastCloudSave = finalPayload;
+1728      return mark({
+1729        ok: true,
+1730        skipped: !!res.skipped,
+1731        merged,
+1732        savedAt: Number(res.savedAt) || 0,
+1733        version: Number(res.version) || 0,
+1734      });
+1735    })();
+1736  
+1737    return _inflight.finally(() =&gt; { _inflight = null; });
+1738  }
+1739  
+1740  /** 运行时备份：把当前 GameState 组装成存档上传（非强制，60s 节流） */
+1741  export function backup(state, options = {}) {
+1742    if (!state?.player) return Promise.resolve(mark({ ok: false, reason: 'not-ready' }));
+1743    return backupPayload(SaveSystem.buildPayload(state), options);
+1744  }
+1745  
+1746  /** 切后台 / 退出前强制上传，不等节流窗口 */
+1747  export function flush(state) {
+1748    return backup(state, { force: true });
+1749  }
+1750  </pre>
+  <footer class="ftr">第 35 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1751  /** 诊断：设置面板 / 自动化测试核对当前同步状态 */
+1752  export function getStatus() {
+1753    return {
+1754      cloudEnabled: AuthService.isCloudEnabled(),
+1755      functionName: 'hfLogin',
+1756      backupIntervalMs: BACKUP_INTERVAL_MS,
+1757      restoreTimeoutMs: RESTORE_TIMEOUT_MS,
+1758      inflight: !!_inflight,
+1759      lastBackupAt: _lastBackupAt,
+1760      cloudVersion: _lastVersion,
+1761      hasCloudBaseline: !!_lastCloudSave,
+1762      lastResult: { ..._lastResult },
+1763    };
+1764  }
+1765  
+1766  /** 测试用：清空内存状态，不动本地存档 */
+1767  export function reset() {
+1768    _lastBackupAt = 0;
+1769    _inflight = null;
+1770    _lastResult = { reason: 'not-started' };
+1771    _lastCloudSave = null;
+1772    _lastVersion = 0;
+1773  }
+1774  
+1775  export default { restore, backup, flush, getStatus, reset, mergeThreeWay };
+1776  ----- src/services/ComplianceService.js (138 lines) -----
+1777  /**
+1778   * v0.90 合规标识服务 —— 《健康游戏忠告》全文 + CADPA 官方适龄提示图标
+1779   *
+1780   * 依据：项目资产《新项目启动流程-总览》B-1 强制预埋：
+1781   * - 进入主界面前必须有独立 Loading 界面，界面内常驻《健康游戏忠告》全文与官方适龄提示图标；
+1782   * - 图标一律取自项目资产《适龄提示官方标识》目录的 CADPA 官方原件，不手绘、不自行绘制替代；
+1783   * - 适龄确认弹窗复用同一资源。
+1784   *
+1785   * 本项目适龄等级 8+（休闲模拟经营、非写实、无陌生人社交），对应绿色原件。
+1786   * 包内路径 assets/age-rating/CADPA_8plus.png 由 docs/申报/.../适龄提示官方标识/
+1787   * 的同名原件逐字节复制而来（未裁剪、未调色），packOptions 未排除 assets 目录。
+1788   */
+1789  
+1790  /** 《健康游戏忠告》官方全文（文化部通告，逐字，不得改写） */
+1791  export const HEALTH_ADMONITION =
+1792    '健康游戏忠告：抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。';
+1793  
+1794  /** 拆行版本，供窄卡片排版（每行一条完整句，语义与全文一致） */
+1795  export const HEALTH_ADMONITION_LINES = [
+1796    '抵制不良游戏，拒绝盗版游戏。',
+1797    '注意自我保护，谨防受骗上当。',
+1798    '适度游戏益脑，沉迷游戏伤身。',
+1799    '合理安排时间，享受健康生活。',
+1800  ];</pre>
+  <footer class="ftr">第 36 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1801  
+1802  /** 包内官方图标路径（微信小游戏相对包根，浏览器预览走同源相对路径） */
+1803  export const AGE_ICON_SRC = 'assets/age-rating/CADPA_8plus.png';
+1804  
+1805  /** 适龄等级（与 08/11 填报稿、MP 后台 8+ 配置一致） */
+1806  export const AGE_RATING = '8+';
+1807  
+1808  /**
+1809   * 游戏内合规入口文案。与 docs/申报/03_微信小程序/03_用户协议.md、
+1810   * 04_隐私政策.md、05_未成年人保护说明.md 同口径，只写当前代码实际做到的事。
+1811   * 长文本按行拆好，渲染层直接逐行绘制，避免窄屏裁切。
+1812   */
+1813  export const LEGAL_DOCS = {
+1814    agreement: {
+1815      title: '用户协议',
+1816      lines: [
+1817        '《真心农场》由摩若游戏（广州）有限公司开发运营。',
+1818        '一、账号：首次进入为游客账号；授权微信头像昵称后，',
+1819        '按 OPENID 升级为微信账号，旧游客 uid 保留为 legacyUid。',
+1820        '二、玩法：种植、养殖、加工、订单、好友互访与摊位交易，',
+1821        '所有道具与金币仅限游戏内使用，不存在真实货币交易。',
+1822        '三、付费与广告：当前未接入支付 SDK 与广告 SDK。',
+1823        '四、知识产权：游戏程序、美术与文字内容归运营方所有。',
+1824        '五、未成年人：实名认证与防沉迷由微信平台统一执行，',
+1825        '本游戏不自行收集身份证号等实名信息。',
+1826        '六、联系方式：13826441783 / 277802194@qq.com',
+1827        '完整条款见提审版本的用户协议全文。',
+1828      ],
+1829    },
+1830    privacy: {
+1831      title: '隐私政策',
+1832      lines: [
+1833        '一、OPENID：由 hfLogin 云函数在服务端获取，',
+1834        '客户端不上传、不自行存储实名身份信息。',
+1835        '二、头像昵称：仅在你同意隐私授权后读取，',
+1836        '用于玩家信息展示与微信账号升级；拒绝则保留游客身份。',
+1837        '三、游戏进度：本地存档 + 微信云开发备份，',
+1838        '用于跨设备恢复，按 savedAt 新者胜。',
+1839        '四、好友关系链：仅在开放数据域绘制展示，',
+1840        '主域不读取、不存储好友头像昵称。',
+1841        '五、行为统计：hfAnalytics 仅上报白名单事件，',
+1842        '服务端用 OPENID 覆盖客户端身份，不收集敏感字段。',
+1843        '六、我们未接入第三方 SDK，不收集手机号、位置、',
+1844        '身份证号；查阅、更正、删除请联系 277802194@qq.com。',
+1845      ],
+1846    },
+1847    realname: {
+1848      title: '实名认证与防沉迷',
+1849      lines: [
+1850        '微信小游戏已全量接入腾讯健康系统，实名认证、',</pre>
+  <footer class="ftr">第 37 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1851        '未成年人识别与防沉迷时长限制由微信平台统一执行。',
+1852        '本游戏不自行收集姓名、身份证号等实名信息，',
+1853        '也不会在游戏内二次要求填写身份资料。',
+1854        '',
+1855        '如何查询实名状态：',
+1856        '在微信中搜索小程序「腾讯健康系统」→ 实名认证查询；',
+1857        '或在小游戏右上角「…」→ 反馈与投诉 → 实名认证查询。',
+1858        '',
+1859        '未实名账号按平台规则处理；认证为未成年人的账号，',
+1860        '仅可在周五、周六、周日及法定节假日 20:00–21:00 游玩。',
+1861        '游戏内所有道具与订单不涉及真实货币支付。',
+1862      ],
+1863    },
+1864  };
+1865  
+1866  /** 三页协议 Tab 顺序（渲染与输入共用） */
+1867  export const LEGAL_TABS = ['agreement', 'privacy', 'realname'];
+1868  
+1869  let _icon = null;
+1870  let _iconReady = false;
+1871  let _iconFailed = false;
+1872  
+1873  function hasWx() {
+1874    return typeof wx !== 'undefined';
+1875  }
+1876  
+1877  /**
+1878   * 取得可 drawImage 的官方图标；未加载完成返回 null，主循环下一帧再取。
+1879   * 微信用 wx.createImage（包内路径），浏览器用全局 Image。
+1880   */
+1881  export function getAgeIcon() {
+1882    if (_iconReady &amp;&amp; _icon) return _icon;
+1883    if (_iconFailed) return null;
+1884    try {
+1885      const img = hasWx() &amp;&amp; typeof wx.createImage === 'function'
+1886        ? wx.createImage()
+1887        : (typeof Image !== 'undefined' ? new Image() : null);
+1888      if (!img) { _iconFailed = true; return null; }
+1889      img.onload = () =&gt; { _icon = img; _iconReady = true; };
+1890      img.onerror = () =&gt; { _iconFailed = true; };
+1891      // 微信小游戏相对包根；浏览器 HTTP 预览（含 wx-shim 注入的 wx）位于 /preview/，
+1892      // 须用站点绝对路径，否则相对路径会被解析成 /preview/assets/… 而 404。
+1893      const inBrowserHttp = typeof location !== 'undefined'
+1894        &amp;&amp; typeof location.pathname === 'string'
+1895        &amp;&amp; /^https?:$/.test(location.protocol || '');
+1896      img.src = inBrowserHttp ? ('/' + AGE_ICON_SRC) : AGE_ICON_SRC;
+1897      return null; // 首帧尚未就绪，下一帧再取
+1898    } catch (err) {
+1899      _iconFailed = true;
+1900      return null;</pre>
+  <footer class="ftr">第 38 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1901    }
+1902  }
+1903  
+1904  /** 测试 / 切换等级时重置图标缓存 */
+1905  export function reset() {
+1906    _icon = null;
+1907    _iconReady = false;
+1908    _iconFailed = false;
+1909  }
+1910  
+1911  export default {
+1912    HEALTH_ADMONITION, HEALTH_ADMONITION_LINES, AGE_ICON_SRC, AGE_RATING,
+1913    LEGAL_DOCS, LEGAL_TABS, getAgeIcon, reset,
+1914  };
+1915  ----- src/services/FriendService.js (321 lines) -----
+1916  /**
+1917   * v0.54 好友数据服务（云 + 本地兜底）
+1918   *
+1919   * 设计目标：游戏逻辑只依赖本模块暴露的异步接口，不直接碰 wx.cloud。
+1920   * 云端未配置 / 预览环境 / 云函数异常时全部返回 null，由 GameState 走本地模拟数据，
+1921   * 保证「摩若」始终可访问，好友玩法不会因为后端缺失而白屏。
+1922   *
+1923   * 微信云函数统一入口 hfSocial，data.action 约定：
+1924   *   list     -&gt; { friends: [{ id, name, avatar, level, title }] }
+1925   *   visit    -&gt; { farm: { gold, crops, animals, workshops, stall:[{goodId,price,stock}] } }
+1926   *               （recordOnly=true 时只记访问日志，可返回 {}）
+1927   *   purchase -&gt; { ok:true } | { ok:false, msg:'库存不足' }
+1928   *   invite    -&gt; { inviteCode:'HF-XXXX' }
+1929   *   newspaper -&gt; { listings:[{ ownerId, ownerName, ownerAvatar, ownerLevel, ownerTitle,
+1930   *                              goodId, qty, price }] }
+1931   */
+1932  
+1933  import {
+1934    getSocialConfig, getMoruoConfig, getStallGoods, getGoods, getGood,
+1935    getGoodUnlockLevel, getNewspaperConfig, getStallItemConfig,
+1936  } from '../data/ConfigLoader.js';
+1937  
+1938  let _cloudTried = false;
+1939  let _cloudReady = false;
+1940  
+1941  /**
+1942   * v0.88：云端档案的 avatar 可能是微信 CDN URL（玩家授权后的真实头像）。
+1943   * 主域不能读取好友关系链头像，列表里统一降级为 emoji 占位，避免把 URL 当文字画出；
+1944   * 真实微信好友头像只在开放数据域的 sharedCanvas 上呈现。
+1945   */
+1946  function safeAvatar(value) {
+1947    const s = String(value || '');
+1948    if (!s) return '🌱';
+1949    if (/^https?:\/\//i.test(s)) return '🌾';
+1950    return s.slice(0, 4);</pre>
+  <footer class="ftr">第 39 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">1951  }
+1952  
+1953  /**
+1954   * 云端接入诊断。env 留空 = 使用 wx.cloud.DYNAMIC_CURRENT_ENV（官方当前环境常量），
+1955   * 不再把 env 非空当作硬条件；发布时在 configs.js 填正式 envId 即可三处对齐。
+1956   */
+1957  export function getCloudStatus() {
+1958    const cfg = getSocialConfig();
+1959    const enabled = !!cfg.cloud?.enabled;
+1960    const env = cfg.cloud?.env || '';
+1961    const functionName = cfg.cloud?.functionName || 'hfSocial';
+1962    const apiAvailable = typeof wx !== 'undefined' &amp;&amp; !!wx.cloud &amp;&amp; typeof wx.cloud.callFunction === 'function';
+1963    let reason = '';
+1964    if (!enabled) reason = 'cloud.enabled=false（本地模式）';
+1965    else if (!apiAvailable) reason = '当前环境不支持 wx.cloud（浏览器预览）';
+1966    else if (!env) reason = '使用 DYNAMIC_CURRENT_ENV（IDE 当前环境，未固化 envId）';
+1967    return {
+1968      enabled, env, functionName, apiAvailable,
+1969      usingDefaultEnv: !env,
+1970      ready: enabled &amp;&amp; apiAvailable,
+1971      initialized: _cloudReady,
+1972      reason,
+1973    };
+1974  }
+1975  
+1976  /** 是否具备可用的云端好友条件（配置开关 + wx.cloud API 齐全；env 可留空走默认环境） */
+1977  export function isCloudEnabled() { return getCloudStatus().ready; }
+1978  
+1979  /** 云函数调用：任何异常都降级为 null，绝不把后端故障抛进游戏主循环 */
+1980  async function call(action, data = {}) {
+1981    if (!isCloudEnabled()) return null;
+1982    const cfg = getSocialConfig();
+1983    try {
+1984      if (!_cloudReady) {
+1985        if (!_cloudTried) {
+1986          _cloudTried = true;
+1987          // 与 AuthService.ensureCloud 同一口径：配置 envId 优先，否则用官方当前环境常量
+1988          const initOptions = { traceUser: true };
+1989          if (cfg.cloud.env) initOptions.env = cfg.cloud.env;
+1990          else if (wx.cloud.DYNAMIC_CURRENT_ENV) initOptions.env = wx.cloud.DYNAMIC_CURRENT_ENV;
+1991          wx.cloud.init(initOptions);
+1992        }
+1993        _cloudReady = true;
+1994      }
+1995      const res = await wx.cloud.callFunction({
+1996        name: cfg.cloud.functionName || 'hfSocial',
+1997        data: { action, ...data },
+1998      });
+1999      return res?.result ?? null;
+2000    } catch (err) {</pre>
+  <footer class="ftr">第 40 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2001      console.warn('[FriendService] 云端调用失败，已降级本地:', action, err);
+2002      return null;
+2003    }
+2004  }
+2005  
+2006  /* ==================== v0.59 农场邮报 ==================== */
+2007  
+2008  /** 本地演示用的「全服其他玩家」——云端未配置时仍能完整演示 40 条邮报与参观 */
+2009  const POST_OWNERS = [
+2010    { id: 'post_1', name: '麦田老伯', avatar: '🌾', level: 2, title: '见习农场主' },
+2011    { id: 'post_2', name: '胡萝卜小姐', avatar: '🥕', level: 3, title: '熟练农场主' },
+2012    { id: 'post_3', name: '面包师阿福', avatar: '🍞', level: 4, title: '农场达人' },
+2013    { id: 'post_4', name: '养鸡专业户', avatar: '🐔', level: 2, title: '见习农场主' },
+2014    { id: 'post_5', name: '玉米地邻居', avatar: '🌽', level: 3, title: '熟练农场主' },
+2015    { id: 'post_6', name: '蛋糕店小雪', avatar: '🍰', level: 5, title: '田园大师' },
+2016    { id: 'post_7', name: '牧场主大牛', avatar: '🐄', level: 4, title: '农场达人' },
+2017    { id: 'post_8', name: '羊圈阿婆', avatar: '🐑', level: 5, title: '田园大师' },
+2018    { id: 'post_9', name: '饲料厂老王', avatar: '🥣', level: 1, title: '新农夫' },
+2019    { id: 'post_10', name: '木匠小陈', avatar: '🪵', level: 1, title: '新农夫' },
+2020    { id: 'post_11', name: '菜园阿花', avatar: '🌱', level: 1, title: '新农夫' },
+2021    { id: 'post_12', name: '丰收镇镇长', avatar: '🏡', level: 5, title: '田园大师' },
+2022  ];
+2023  
+2024  /** Fisher-Yates 洗牌：邮报每次打开都要重新随机整理，避免永远同一批 */
+2025  function shuffle(list) {
+2026    const arr = [...list];
+2027    for (let i = arr.length - 1; i &gt; 0; i -= 1) {
+2028      const j = Math.floor(Math.random() * (i + 1));
+2029      [arr[i], arr[j]] = [arr[j], arr[i]];
+2030    }
+2031    return arr;
+2032  }
+2033  
+2034  /**
+2035   * 邮报统一过滤：道具必须存在、玩家等级可拥有、数量与总价合法。
+2036   * 云端结果也过一遍，避免服务端口径漂移把高等级道具塞进低等级玩家邮报。
+2037   */
+2038  export function filterNewspaperListings(listings, level, count = 40) {
+2039    const playerLevel = Number(level) || 1;
+2040    const cleaned = (Array.isArray(listings) ? listings : [])
+2041      .map(l =&gt; ({
+2042        ownerId: String(l.ownerId || l.ownerOpenid || ''),
+2043        ownerName: l.ownerName || l.name || '农场好友',
+2044        ownerAvatar: safeAvatar(l.ownerAvatar || l.avatar),
+2045        ownerLevel: Number(l.ownerLevel || l.level) || 1,
+2046        ownerTitle: l.ownerTitle || l.title || '新农夫',
+2047        goodId: String(l.goodId || ''),
+2048        qty: Math.floor(Number(l.qty ?? l.stock) || 0),
+2049        price: Math.floor(Number(l.price) || 0),
+2050        source: l.source || 'cloud',</pre>
+  <footer class="ftr">第 41 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2051      }))
+2052      .filter(l =&gt; l.ownerId &amp;&amp; getGood(l.goodId)
+2053        &amp;&amp; getGoodUnlockLevel(l.goodId) &lt;= playerLevel
+2054        &amp;&amp; l.qty &gt; 0 &amp;&amp; l.price &gt; 0);
+2055    return shuffle(cleaned).slice(0, Math.max(1, Math.floor(Number(count) || 40)));
+2056  }
+2057  
+2058  /** 本地兜底：按当前等级生成 40 条「全服玩家在售」情报，附带可直接参观的农场快照 */
+2059  function buildLocalNewspaper(level, count) {
+2060    const playerLevel = Number(level) || 1;
+2061    // GOODS 以道具 ID 为键、值对象本身不带 id，必须用 Object.keys 取 ID
+2062    const allowedGoods = Object.keys(getGoods())
+2063      .filter(id =&gt; getGoodUnlockLevel(id) &lt;= playerLevel);
+2064    const combos = [];
+2065    POST_OWNERS.forEach((owner, oi) =&gt; {
+2066      allowedGoods.forEach((goodId, gi) =&gt; {
+2067        const rule = getStallItemConfig(goodId);
+2068        const qty = Math.max(1, Math.min(rule.maxStack, 1 + ((oi * 7 + gi * 3) % 12)));
+2069        const unit = Math.max(1, Math.min(rule.maxPrice, rule.defaultPrice + ((oi + gi) % 3)));
+2070        combos.push({
+2071          ownerId: owner.id, ownerName: owner.name, ownerAvatar: owner.avatar,
+2072          ownerLevel: owner.level, ownerTitle: owner.title,
+2073          goodId, qty, price: unit * qty, source: 'local',
+2074        });
+2075      });
+2076    });
+2077    const listings = filterNewspaperListings(shuffle(combos), playerLevel, count);
+2078  
+2079    const owners = {};
+2080    for (const owner of POST_OWNERS) {
+2081      owners[owner.id] = {
+2082        friend: { ...owner, desc: '邮报上的农场主', source: 'newspaper', isSystem: false },
+2083        farm: {
+2084          gold: 320 + (Number(owner.id.split('_')[1]) || 0) * 37,
+2085          crops: 4 + (Number(owner.id.split('_')[1]) || 0) % 5 * 2,
+2086          animals: Math.max(0, ((Number(owner.id.split('_')[1]) || 0) - 1) % 4),
+2087          workshops: ((Number(owner.id.split('_')[1]) || 0) % 3),
+2088          stall: [], source: 'newspaper',
+2089        },
+2090      };
+2091    }
+2092    for (const l of listings) {
+2093      const owner = owners[l.ownerId];
+2094      if (owner) owner.farm.stall.push({ goodId: l.goodId, price: Math.max(1, Math.round(l.price / l.qty)), stock: l.qty });
+2095    }
+2096    return { listings, owners, source: 'local' };
+2097  }
+2098  
+2099  /** 云端邮报；不可用时走本地 40 条兜底，保证任何环境都能点开参观 */
+2100  export async function getNewspaper(level = 1, count) {</pre>
+  <footer class="ftr">第 42 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2101    const cfg = getNewspaperConfig();
+2102    const limit = Math.max(1, Math.floor(Number(count) || cfg.count));
+2103    const res = await call(cfg.action, { level, count: limit });
+2104    if (res &amp;&amp; Array.isArray(res.listings)) {
+2105      const owners = {};
+2106      for (const l of res.listings) {
+2107        const ownerId = String(l.ownerId || l.ownerOpenid || '');
+2108        if (!ownerId || owners[ownerId]) continue;
+2109        owners[ownerId] = {
+2110          friend: {
+2111            id: ownerId, name: l.ownerName || l.name || '农场好友',
+2112            avatar: safeAvatar(l.ownerAvatar || l.avatar),
+2113            level: Number(l.ownerLevel || l.level) || 1,
+2114            title: l.ownerTitle || l.title || '新农夫',
+2115            desc: '邮报上的农场主', source: 'cloud', isSystem: false,
+2116          },
+2117          farm: null, // 云端好友 visit 时按 ownerId 实时拉取
+2118        };
+2119      }
+2120      const listings = filterNewspaperListings(res.listings, level, limit);
+2121      if (listings.length) return { listings, owners, source: 'cloud' };
+2122    }
+2123    return buildLocalNewspaper(level, limit);
+2124  }
+2125  
+2126  /** 固定系统好友摩若（每个玩家都有，云端列表里也强制保留这一位） */
+2127  export function getMoruoFriend() {
+2128    const m = getMoruoConfig();
+2129    return {
+2130      id: m.id || 'moruo',
+2131      name: m.name || '摩若',
+2132      avatar: m.avatar || '🌻',
+2133      level: Number(m.level) || 1,
+2134      title: m.title || '新农夫',
+2135      desc: m.desc || '系统好友',
+2136      gold: Number(m.gold) || 0,
+2137      source: 'system',
+2138      isSystem: true,
+2139    };
+2140  }
+2141  
+2142  /** 摩若农场的本地快照（含摊位商品，库存由 GameState 管理以便持久化） */
+2143  export function getMoruoFarm() {
+2144    const m = getMoruoConfig();
+2145    return {
+2146      gold: Number(m.gold) || 0,
+2147      crops: Number(m.farm?.crops) || 0,
+2148      animals: Number(m.farm?.animals) || 0,
+2149      workshops: Number(m.farm?.workshops) || 0,
+2150      stall: getStallGoods(),</pre>
+  <footer class="ftr">第 43 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2151      source: 'local',
+2152    };
+2153  }
+2154  
+2155  /** 云端真实好友列表；不可用时返回 null（由上层只展示摩若） */
+2156  export async function listCloudFriends() {
+2157    const res = await call('list');
+2158    if (!res || !Array.isArray(res.friends)) return null;
+2159    return res.friends
+2160      .map(f =&gt; ({
+2161        id: String(f.id || f.openid || ''),
+2162        name: f.name || '农场好友',
+2163        avatar: safeAvatar(f.avatar),
+2164        level: Number(f.level) || 1,
+2165        title: f.title || '新农夫',
+2166        desc: f.desc || '云端好友',
+2167        source: 'cloud',
+2168        isSystem: false,
+2169      }))
+2170      .filter(f =&gt; f.id &amp;&amp; f.id !== 'moruo');
+2171  }
+2172  
+2173  /** 云端好友农场快照；摩若或云端不可用返回 null */
+2174  export async function fetchFarm(friendId) {
+2175    if (friendId === 'moruo') return null;
+2176    const res = await call('visit', { friendId });
+2177    if (!res || !res.farm) return null;
+2178    return { ...res.farm, stall: Array.isArray(res.farm.stall) ? res.farm.stall : [], source: 'cloud' };
+2179  }
+2180  
+2181  /** 记录访问（仅云端好友，失败不影响本地体验） */
+2182  export function recordVisit(friendId) {
+2183    // v0.59：邮报里的本地玩家（post_*）不需要云端访问日志
+2184    if (friendId === 'moruo' || String(friendId).startsWith('post_')) return Promise.resolve(null);
+2185    return call('visit', { friendId, recordOnly: true });
+2186  }
+2187  
+2188  /** 购买结算：null=本地模式由 GameState 自结算；{ok:false}=云端拒绝 */
+2189  export function submitPurchase(friendId, goodId, qty) {
+2190    if (friendId === 'moruo' || String(friendId).startsWith('post_')) return Promise.resolve(null);
+2191    return call('purchase', { friendId, goodId, qty });
+2192  }
+2193  
+2194  /** 生成邀请信息（云端优先，本地给固定文案） */
+2195  export async function sendInvite() {
+2196    const res = await call('invite');
+2197    return { ok: true, inviteCode: res?.inviteCode || 'HF-MORUO' };
+2198  }
+2199  
+2200  /**</pre>
+  <footer class="ftr">第 44 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2201   * v0.88：把自己的农场摘要写入微信托管数据（wx.setUserCloudStorage）。
+2202   * 只有托管过数据的玩家才会被微信视为「玩过本游戏」，才会出现在好友的开放数据域列表里。
+2203   * 单条 value 限制 1KB，摘要固定 5 个数字字段，远低于上限；失败静默降级。
+2204   */
+2205  export function publishFarmSummary(summary = {}) {
+2206    if (typeof wx === 'undefined' || typeof wx.setUserCloudStorage !== 'function') {
+2207      return Promise.resolve(false);
+2208    }
+2209    const toInt = (v, min = 0) =&gt; Math.max(min, Math.floor(Number(v) || 0));
+2210    const farm = {
+2211      lv: toInt(summary.lv, 1),
+2212      gold: toInt(summary.gold),
+2213      crops: toInt(summary.crops),
+2214      animals: toInt(summary.animals),
+2215      workshops: toInt(summary.workshops),
+2216    };
+2217    const value = JSON.stringify(farm);
+2218    if (value.length &gt; 900) return Promise.resolve(false);
+2219    return new Promise((resolve) =&gt; {
+2220      try {
+2221        wx.setUserCloudStorage({
+2222          KVDataList: [{ key: 'farm', value }],
+2223          success: () =&gt; resolve(true),
+2224          fail: () =&gt; resolve(false),
+2225        });
+2226      } catch (err) {
+2227        resolve(false);
+2228      }
+2229    });
+2230  }
+2231  
+2232  export default {
+2233    isCloudEnabled, getCloudStatus, getMoruoFriend, getMoruoFarm, listCloudFriends,
+2234    fetchFarm, recordVisit, submitPurchase, sendInvite,
+2235    getNewspaper, filterNewspaperListings, publishFarmSummary,
+2236  };
+2237  ----- src/services/OpenDataBridge.js (95 lines) -----
+2238  /**
+2239   * v0.88 主域 ↔ 开放数据域桥接
+2240   *
+2241   * 平台硬约束（官方文档《开放数据域基础能力》）：
+2242   * - 开放数据域**不能**向主域发送消息；真机上 wx.postMessage 反向调用不存在；
+2243   * - 主域可单向 postMessage 进开放域；
+2244   * - 好友头像 / 昵称 / 关系链数据只能由开放域绘制到 sharedCanvas，主域贴图呈现。
+2245   *
+2246   * 因此本模块只负责：建域、设 sharedCanvas 尺寸、发命令、暴露 canvas 给渲染层。
+2247   * 任何「从开放域拿好友 openid / 昵称回主域」的写法都不要再加回来。
+2248   */
+2249  
+2250  import { DESIGN_W, DESIGN_H } from '../utils/viewport.js';</pre>
+  <footer class="ftr">第 45 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2251  
+2252  let _context = null;
+2253  let _canvas = null;
+2254  let _ready = false;
+2255  
+2256  /** 当前环境是否具备开放数据域能力 */
+2257  export function isAvailable() {
+2258    return typeof wx !== 'undefined'
+2259      &amp;&amp; typeof wx.getOpenDataContext === 'function';
+2260  }
+2261  
+2262  /** 初始化开放域；sharedCanvas 宽高只能在主域设置 */
+2263  export function init() {
+2264    if (_ready) return true;
+2265    if (!isAvailable()) return false;
+2266    try {
+2267      _context = wx.getOpenDataContext();
+2268      _canvas = _context?.canvas || null;
+2269      if (_canvas) {
+2270        _canvas.width = DESIGN_W;
+2271        _canvas.height = DESIGN_H;
+2272      }
+2273      _ready = true;
+2274      return true;
+2275    } catch (err) {
+2276      console.warn('[OpenDataBridge] 开放域初始化失败', err);
+2277      _context = null;
+2278      _canvas = null;
+2279      return false;
+2280    }
+2281  }
+2282  
+2283  /** 主域 → 开放域单向消息 */
+2284  export function send(message) {
+2285    if (!_ready || !_context || typeof _context.postMessage !== 'function') return false;
+2286    try {
+2287      _context.postMessage(message || {});
+2288      return true;
+2289    } catch (err) {
+2290      return false;
+2291    }
+2292  }
+2293  
+2294  /** 展示微信好友列表（开放域取关系链数据并绘制） */
+2295  export function showFriendsList() {
+2296    return send({ type: 'view', view: 'list' });
+2297  }
+2298  
+2299  /** 展示某个微信好友的农场快照 */
+2300  export function showFriendFarm(index) {</pre>
+  <footer class="ftr">第 46 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2301    return send({ type: 'view', view: 'farm', index: Math.max(0, Number(index) || 0) });
+2302  }
+2303  
+2304  /** 重新拉取关系链数据 */
+2305  export function refreshFriends() {
+2306    return send({ type: 'refresh' });
+2307  }
+2308  
+2309  /** 关闭时让开放域停止绘制，省电 */
+2310  export function hide() {
+2311    return send({ type: 'view', view: 'hidden' });
+2312  }
+2313  
+2314  /** 渲染层使用的 sharedCanvas（无开放域时 null） */
+2315  export function getCanvas() {
+2316    return _canvas;
+2317  }
+2318  
+2319  export function isReady() {
+2320    return _ready &amp;&amp; !!_canvas;
+2321  }
+2322  
+2323  export function reset() {
+2324    _context = null;
+2325    _canvas = null;
+2326    _ready = false;
+2327  }
+2328  
+2329  export default {
+2330    isAvailable, init, send, showFriendsList, showFriendFarm,
+2331    refreshFriends, hide, getCanvas, isReady, reset,
+2332  };
+2333  ----- src/services/WxProfileService.js (296 lines) -----
+2334  /**
+2335   * v0.92 微信账号服务 —— 真实头像 / 昵称（主域）
+2336   *
+2337   * 官方口径（2026-04 文档）：
+2338   * 1. 首次获取必须用 wx.createUserInfoButton 让用户主动点击授权，
+2339   *    wx.authorize({scope:'scope.userInfo'}) 不会弹授权窗；
+2340   * 2. 已授权时可用 wx.getUserInfo 直接取，避免每次都弹按钮；
+2341   * 3. createUserInfoButton 要求用户已同意隐私协议（MP 后台配置 + 游戏内授权交互）。
+2342   *
+2343   * 设计原则：
+2344   * - 只处理「玩家自己」的头像昵称，数据可同步到自有云函数；
+2345   * - 好友头像昵称属于关系链数据，主域不可读取，另走开放数据域（见 OpenDataBridge）；
+2346   * - 浏览器预览 / 未授权 / API 缺失一律降级为 null，游戏主循环不阻塞；
+2347   * - 授权按钮由调用方传入屏幕逻辑坐标 rect，随用随建、拿到数据立即销毁，不吞其他点击。
+2348   */
+2349  
+2350  const PROFILE_KEY = 'happyfarm_wxprofile_v1';</pre>
+  <footer class="ftr">第 47 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2351  
+2352  /**
+2353   * 微信资料字段白名单（新项目流程规范 B-3 / 微信接入 AI 手册 §3.3）。
+2354   * 只保留展示与统计需要的字段；openid / unionId 绝不进入本档案。
+2355   */
+2356  export const WX_PROFILE_FIELDS = Object.freeze([
+2357    'nickName', 'avatarUrl', 'gender', 'language', 'city', 'province',
+2358    'country', 'source', 'authorizedAt',
+2359  ]);
+2360  
+2361  let _profile = null;
+2362  let _button = null;
+2363  let _avatarImage = null;
+2364  let _avatarUrl = '';
+2365  let _avatarReady = false;
+2366  let _inflight = false;
+2367  
+2368  function hasWx() {
+2369    return typeof wx !== 'undefined';
+2370  }
+2371  
+2372  function readCache() {
+2373    try {
+2374      const raw = hasWx() &amp;&amp; wx.getStorageSync
+2375        ? wx.getStorageSync(PROFILE_KEY)
+2376        : (typeof localStorage !== 'undefined' ? localStorage.getItem(PROFILE_KEY) : '');
+2377      const p = typeof raw === 'string' ? JSON.parse(raw || 'null') : raw;
+2378      return p &amp;&amp; p.nickName ? p : null;
+2379    } catch (err) {
+2380      return null;
+2381    }
+2382  }
+2383  
+2384  function writeCache(profile) {
+2385    try {
+2386      const val = JSON.stringify(profile);
+2387      if (hasWx() &amp;&amp; wx.setStorageSync) wx.setStorageSync(PROFILE_KEY, val);
+2388      else if (typeof localStorage !== 'undefined') localStorage.setItem(PROFILE_KEY, val);
+2389    } catch (err) { /* 缓存失败不影响展示 */ }
+2390  }
+2391  
+2392  function normalize(info) {
+2393    if (!info) return null;
+2394    const nickName = String(info.nickName || '').slice(0, 20);
+2395    const avatarUrl = String(info.avatarUrl || '');
+2396    if (!nickName &amp;&amp; !avatarUrl) return null;
+2397    return {
+2398      nickName: nickName || '微信玩家',
+2399      avatarUrl,
+2400      gender: Number(info.gender) || 0,</pre>
+  <footer class="ftr">第 48 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2401      language: String(info.language || 'zh_CN').slice(0, 16),
+2402      city: String(info.city || '').slice(0, 32),
+2403      province: String(info.province || '').slice(0, 32),
+2404      country: String(info.country || '').slice(0, 32),
+2405      source: 'wechat',
+2406      authorizedAt: Number(info.authorizedAt) || Date.now(),
+2407    };
+2408  }
+2409  
+2410  /** 已缓存的微信资料（同步读，未授权返回 null） */
+2411  export function getProfile() {
+2412    if (_profile) return _profile;
+2413    _profile = readCache();
+2414    return _profile;
+2415  }
+2416  
+2417  /** 是否拿到过真实微信资料 */
+2418  export function hasProfile() {
+2419    return !!getProfile()?.avatarUrl;
+2420  }
+2421  
+2422  /** 查询 scope.userInfo 授权状态（API 缺失视为未授权） */
+2423  export function isAuthorized() {
+2424    return new Promise((resolve) =&gt; {
+2425      if (!hasWx() || typeof wx.getSetting !== 'function') return resolve(false);
+2426      try {
+2427        wx.getSetting({
+2428          success: (res) =&gt; resolve(!!res?.authSetting?.['scope.userInfo']),
+2429          fail: () =&gt; resolve(false),
+2430        });
+2431      } catch (err) {
+2432        resolve(false);
+2433      }
+2434    });
+2435  }
+2436  
+2437  function saveProfile(profile) {
+2438    const p = normalize(profile);
+2439    if (!p) return null;
+2440    _profile = p;
+2441    writeCache(p);
+2442    destroyAuthButton();
+2443    return p;
+2444  }
+2445  
+2446  /** 已授权时直接读取（昵称头像可能被用户改过，每次启动取一次） */
+2447  export function fetchIfAuthorized() {
+2448    return isAuthorized().then((ok) =&gt; {
+2449      if (!ok || !hasWx() || typeof wx.getUserInfo !== 'function') return getProfile();
+2450      return new Promise((resolve) =&gt; {</pre>
+  <footer class="ftr">第 49 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2451        try {
+2452          wx.getUserInfo({
+2453            success: (res) =&gt; resolve(saveProfile(res?.userInfo) || getProfile()),
+2454            fail: () =&gt; resolve(getProfile()),
+2455          });
+2456        } catch (err) {
+2457          resolve(getProfile());
+2458        }
+2459      });
+2460    });
+2461  }
+2462  
+2463  /**
+2464   * 创建微信授权按钮。rect 为屏幕逻辑坐标 {left, top, width, height}。
+2465   * 仅首次授权需要；拿到 userInfo 后立即销毁按钮，避免遮挡游戏点击。
+2466   */
+2467  export function requestAuthButton(rect = {}, onSuccess = null) {
+2468    if (!hasWx() || typeof wx.createUserInfoButton !== 'function') return Promise.resolve(null);
+2469    if (_inflight) return Promise.resolve(null);
+2470    destroyAuthButton();
+2471    _inflight = true;
+2472    return new Promise((resolve) =&gt; {
+2473      try {
+2474        const style = {
+2475          left: Math.max(0, Number(rect.left) || 0),
+2476          top: Math.max(0, Number(rect.top) || 0),
+2477          width: Math.max(40, Number(rect.width) || 80),
+2478          height: Math.max(30, Number(rect.height) || 36),
+2479          lineHeight: Math.max(30, Number(rect.height) || 36),
+2480          backgroundColor: 'rgba(46,122,59,0.92)',
+2481          color: '#ffffff',
+2482          textAlign: 'center',
+2483          fontSize: 12,
+2484          borderRadius: 8,
+2485        };
+2486        _button = wx.createUserInfoButton({ type: 'text', text: '使用微信头像昵称', style });
+2487        _button.onTap((res) =&gt; {
+2488          const ok = typeof res?.errMsg === 'string' &amp;&amp; res.errMsg.indexOf(':ok') &gt; -1;
+2489          const p = ok ? saveProfile(res.userInfo || res) : null;
+2490          _inflight = false;
+2491          destroyAuthButton();
+2492          if (p &amp;&amp; typeof onSuccess === 'function') onSuccess(p);
+2493          resolve(p);
+2494        });
+2495        resolve(null); // 按钮已创建，实际资料在 onTap 里异步返回
+2496      } catch (err) {
+2497        _inflight = false;
+2498        destroyAuthButton();
+2499        resolve(null);
+2500      }</pre>
+  <footer class="ftr">第 50 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2501    });
+2502  }
+2503  
+2504  /** 通用 wx 回调式 API → Promise（微信 API 均为 callback 风格，不用 then/catch） */
+2505  function callWx(name, options = {}) {
+2506    return new Promise((resolve, reject) =&gt; {
+2507      if (!hasWx() || typeof wx[name] !== 'function') {
+2508        reject(new Error(name + ' unavailable'));
+2509        return;
+2510      }
+2511      try {
+2512        wx[name]({
+2513          ...options,
+2514          success: (res) =&gt; resolve(res),
+2515          fail: (err) =&gt; reject(err),
+2516        });
+2517      } catch (err) {
+2518        reject(err);
+2519      }
+2520    });
+2521  }
+2522  
+2523  /**
+2524   * v0.89 主动拉起系统隐私弹窗。
+2525   * 旧基础库没有该 API 时返回 true，交给平台隐私弹窗组件在首次调用标准 API 时曝光。
+2526   * 玩家拒绝 → false，调用方静默降级游客资料，不阻塞游戏。
+2527   */
+2528  export async function ensurePrivacyAuthorized() {
+2529    if (!hasWx() || typeof wx.requirePrivacyAuthorize !== 'function') return true;
+2530    try {
+2531      await callWx('requirePrivacyAuthorize');
+2532      return true;
+2533    } catch (err) {
+2534      return false;
+2535    }
+2536  }
+2537  
+2538  /**
+2539   * v0.89 静默取真实资料：小游戏官方通道是 wx.getUserInfo（隐私同意后无需点游戏内按钮）。
+2540   * wx.getUserProfile 真机只回灰头像 +「微信用户」，仅在非小游戏容器兜底。
+2541   * 过滤微信默认资料，避免把假昵称写进档案误判为授权成功。
+2542   */
+2543  export async function fetchAuthorizedUserProfile() {
+2544    if (!hasWx()) return null;
+2545    if (typeof wx.getUserInfo === 'function') {
+2546      try {
+2547        const res = await callWx('getUserInfo', { withCredentials: false, lang: 'zh_CN' });
+2548        const p = saveProfile(res?.userInfo || res);
+2549        if (p &amp;&amp; p.nickName !== '微信用户' &amp;&amp; p.nickName !== '微信玩家') return p;
+2550      } catch (err) { /* 未授权 / 隐私拒绝 → 尝试下一条通道 */ }</pre>
+  <footer class="ftr">第 51 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2551    }
+2552    if (typeof wx.getUserProfile === 'function') {
+2553      try {
+2554        const res = await callWx('getUserProfile', {
+2555          desc: '用于展示玩家昵称头像', lang: 'zh_CN',
+2556        });
+2557        const p = saveProfile(res?.userInfo || res);
+2558        if (p &amp;&amp; p.nickName !== '微信用户' &amp;&amp; p.nickName !== '微信玩家') return p;
+2559      } catch (err) { /* 小游戏容器通常无此 API，静默降级 */ }
+2560    }
+2561    return null;
+2562  }
+2563  
+2564  /**
+2565   * v0.89 启动即授权主路径（项目资产《微信接入-程序执行手册》§3.1）：
+2566   * 已授权 → 静默刷新；未授权 → 系统隐私弹窗 → 同意后 getUserInfo。
+2567   * 任何失败、拒绝、API 缺失一律 resolve(null)，由调用方保留游客资料。
+2568   */
+2569  export async function autoFetchProfile() {
+2570    if (!hasWx()) return null;
+2571    try {
+2572      const authorized = await isAuthorized();
+2573      if (!authorized) {
+2574        const ok = await ensurePrivacyAuthorized();
+2575        if (!ok) return null;
+2576      }
+2577      return await fetchAuthorizedUserProfile();
+2578    } catch (err) {
+2579      return null;
+2580    }
+2581  }
+2582  
+2583  /** 销毁授权按钮（面板关闭 / 拿到资料后调用） */
+2584  export function destroyAuthButton() {
+2585    if (_button) {
+2586      try { if (typeof _button.destroy === 'function') _button.destroy(); } catch (err) { /* 忽略 */ }
+2587      _button = null;
+2588    }
+2589    _inflight = false;
+2590  }
+2591  
+2592  /** 是否有授权按钮在屏幕上（供渲染层判断是否画占位提示） */
+2593  export function hasAuthButton() {
+2594    return !!_button;
+2595  }
+2596  
+2597  /**
+2598   * 取得可 drawImage 的头像 Image；未加载完成返回 null（主循环下一帧会再取）。
+2599   * 微信头像 URL 属微信 CDN，开放数据域与 wx.createImage 均可加载。
+2600   */</pre>
+  <footer class="ftr">第 52 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2601  export function getAvatarImage() {
+2602    const p = getProfile();
+2603    if (!p?.avatarUrl || !hasWx() || typeof wx.createImage !== 'function') return null;
+2604    if (_avatarReady &amp;&amp; _avatarUrl === p.avatarUrl) return _avatarImage;
+2605    _avatarReady = false;
+2606    _avatarUrl = p.avatarUrl;
+2607    try {
+2608      const img = wx.createImage();
+2609      img.onload = () =&gt; { _avatarImage = img; _avatarReady = true; };
+2610      img.onerror = () =&gt; { _avatarReady = false; };
+2611      img.src = p.avatarUrl;
+2612    } catch (err) { /* 头像加载失败用占位 */ }
+2613    return null;
+2614  }
+2615  
+2616  /** 清除资料（切换账号 / 测试用） */
+2617  export function reset() {
+2618    destroyAuthButton();
+2619    _profile = null;
+2620    _avatarImage = null;
+2621    _avatarUrl = '';
+2622    _avatarReady = false;
+2623  }
+2624  
+2625  export default {
+2626    WX_PROFILE_FIELDS, getProfile, hasProfile, isAuthorized, fetchIfAuthorized,
+2627    ensurePrivacyAuthorized, fetchAuthorizedUserProfile, autoFetchProfile,
+2628    requestAuthButton, destroyAuthButton, hasAuthButton, getAvatarImage, reset,
+2629  };
+2630  ===== 工具 =====
+2631  ----- src/utils/draw.js (310 lines) -----
+2632  /**
+2633   * Canvas 绘图工具函数
+2634   *
+2635   * 职责：封装常用的绘图原语（圆角矩形、圆形、文字、进度条），
+2636   * 供 RenderSystem 复用，保持渲染代码整洁。
+2637   */
+2638  
+2639  /**
+2640   * 绘制圆角矩形路径
+2641   * @param {CanvasRenderingContext2D} ctx 画布上下文
+2642   * @param {number} x 左上角X
+2643   * @param {number} y 左上角Y
+2644   * @param {number} w 宽
+2645   * @param {number} h 高
+2646   * @param {number} r 圆角半径
+2647   */
+2648  export function roundRectPath(ctx, x, y, w, h, r) {
+2649    const radius = Math.min(r, w / 2, h / 2);
+2650    ctx.beginPath();</pre>
+  <footer class="ftr">第 53 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2651    ctx.moveTo(x + radius, y);
+2652    ctx.lineTo(x + w - radius, y);
+2653    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+2654    ctx.lineTo(x + w, y + h - radius);
+2655    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+2656    ctx.lineTo(x + radius, y + h);
+2657    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+2658    ctx.lineTo(x, y + radius);
+2659    ctx.quadraticCurveTo(x, y, x + radius, y);
+2660    ctx.closePath();
+2661  }
+2662  
+2663  /**
+2664   * 填充圆角矩形
+2665   */
+2666  export function fillRoundRect(ctx, x, y, w, h, r, color) {
+2667    roundRectPath(ctx, x, y, w, h, r);
+2668    ctx.fillStyle = color;
+2669    ctx.fill();
+2670  }
+2671  
+2672  /**
+2673   * 描边圆角矩形
+2674   */
+2675  export function strokeRoundRect(ctx, x, y, w, h, r, color, lineWidth = 2) {
+2676    roundRectPath(ctx, x, y, w, h, r);
+2677    ctx.strokeStyle = color;
+2678    ctx.lineWidth = lineWidth;
+2679    ctx.stroke();
+2680  }
+2681  
+2682  /**
+2683   * 绘制圆形
+2684   */
+2685  export function fillCircle(ctx, x, y, radius, color) {
+2686    ctx.beginPath();
+2687    ctx.arc(x, y, radius, 0, Math.PI * 2);
+2688    ctx.fillStyle = color;
+2689    ctx.fill();
+2690  }
+2691  
+2692  /**
+2693   * 绘制文字（带对齐与字体）
+2694   */
+2695  export function drawText(ctx, text, x, y, options = {}) {
+2696    const {
+2697      size = 14,
+2698      color = '#4A3B2A',
+2699      align = 'center',
+2700      baseline = 'middle',</pre>
+  <footer class="ftr">第 54 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2701      weight = 'normal',
+2702      family = 'sans-serif',
+2703    } = options;
+2704    ctx.font = `${weight} ${size}px ${family}`;
+2705    ctx.fillStyle = color;
+2706    ctx.textAlign = align;
+2707    ctx.textBaseline = baseline;
+2708    ctx.fillText(text, x, y);
+2709  }
+2710  
+2711  /**
+2712   * 绘制木牌质感面板（Hay Day 风格的厚实弹窗底）
+2713   * 组成：外阴影 + 渐变木色主体 + 外深棕描边 + 内浅色高光边 + 四角铆钉
+2714   * @param {Object} opts { fill1, fill2, border, rivet }
+2715   */
+2716  export function fillWoodPanel(ctx, x, y, w, h, r, opts = {}) {
+2717    const {
+2718      fill1 = '#FFF6DE', fill2 = '#F0DCAA', border = '#9A6428',
+2719      rivet = 'rgba(120,78,32,0.55)', shadow = 'rgba(40,26,12,0.30)',
+2720    } = opts;
+2721  
+2722    ctx.save();
+2723    // 外投影（下偏移）
+2724    roundRectPath(ctx, x + 2, y + 5, w, h, r);
+2725    ctx.fillStyle = shadow;
+2726    ctx.fill();
+2727    // 主体渐变
+2728    const grad = ctx.createLinearGradient(x, y, x, y + h);
+2729    grad.addColorStop(0, fill1);
+2730    grad.addColorStop(1, fill2);
+2731    roundRectPath(ctx, x, y, w, h, r);
+2732    ctx.fillStyle = grad;
+2733    ctx.fill();
+2734    // 外描边（深棕粗边）
+2735    ctx.strokeStyle = border;
+2736    ctx.lineWidth = 3;
+2737    ctx.stroke();
+2738    // 内高光边（浅色细边，内缩 5px）
+2739    roundRectPath(ctx, x + 5, y + 5, w - 10, h - 10, Math.max(4, r - 4));
+2740    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+2741    ctx.lineWidth = 1.5;
+2742    ctx.stroke();
+2743    // 四角铆钉
+2744    const inset = 13;
+2745    const pts = [
+2746      [x + inset, y + inset], [x + w - inset, y + inset],
+2747      [x + inset, y + h - inset], [x + w - inset, y + h - inset],
+2748    ];
+2749    for (const [rx, ry] of pts) {
+2750      fillCircle(ctx, rx, ry, 3.2, rivet);</pre>
+  <footer class="ftr">第 55 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2751      fillCircle(ctx, rx - 0.8, ry - 0.8, 1.2, 'rgba(255,255,255,0.5)');
+2752    }
+2753    ctx.restore();
+2754  }
+2755  
+2756  /**
+2757   * 绘制带描边的文字（在任意背景上保证可读，用于飘字/关键数值）
+2758   */
+2759  export function drawTextOutlined(ctx, text, x, y, options = {}) {
+2760    const {
+2761      size = 18, color = '#FFFFFF', outline = 'rgba(40,26,12,0.85)',
+2762      outlineWidth = 4, align = 'center', baseline = 'middle', weight = 'bold',
+2763    } = options;
+2764    ctx.font = `${weight} ${size}px sans-serif`;
+2765    ctx.textAlign = align;
+2766    ctx.textBaseline = baseline;
+2767    ctx.lineJoin = 'round';
+2768    ctx.strokeStyle = outline;
+2769    ctx.lineWidth = outlineWidth;
+2770    ctx.strokeText(text, x, y);
+2771    ctx.fillStyle = color;
+2772    ctx.fillText(text, x, y);
+2773  }
+2774  
+2775  /**
+2776   * 绘制进度条
+2777   * @param {number} progress 0~1
+2778   */
+2779  export function drawProgressBar(ctx, x, y, w, h, progress, bgColor, fgColor) {
+2780    fillRoundRect(ctx, x, y, w, h, h / 2, bgColor);
+2781    if (progress &gt; 0) {
+2782      fillRoundRect(ctx, x, y, Math.max(h, w * progress), h, h / 2, fgColor);
+2783    }
+2784  }
+2785  
+2786  /**
+2787   * 等距菱形路径（2:1 斜俯视地块顶面）
+2788   * @param {number} cx 中心X
+2789   * @param {number} cy 中心Y
+2790   * @param {number} hw 半宽
+2791   * @param {number} hh 半高
+2792   */
+2793  export function diamondPath(ctx, cx, cy, hw, hh) {
+2794    ctx.beginPath();
+2795    ctx.moveTo(cx, cy - hh);
+2796    ctx.lineTo(cx + hw, cy);
+2797    ctx.lineTo(cx, cy + hh);
+2798    ctx.lineTo(cx - hw, cy);
+2799    ctx.closePath();
+2800  }</pre>
+  <footer class="ftr">第 56 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2801  
+2802  /** 填充等距菱形 */
+2803  export function fillDiamond(ctx, cx, cy, hw, hh, color) {
+2804    diamondPath(ctx, cx, cy, hw, hh);
+2805    ctx.fillStyle = color;
+2806    ctx.fill();
+2807  }
+2808  
+2809  /** 描边等距菱形 */
+2810  export function strokeDiamond(ctx, cx, cy, hw, hh, color, lineWidth = 2) {
+2811    diamondPath(ctx, cx, cy, hw, hh);
+2812    ctx.strokeStyle = color;
+2813    ctx.lineWidth = lineWidth;
+2814    ctx.stroke();
+2815  }
+2816  
+2817  /**
+2818   * 绘制 2.5D 立体土壤块（顶面菱形 + 左右侧壁 + 底部阴影）
+2819   * @param {number} cx 顶面中心X
+2820   * @param {number} cy 顶面中心Y
+2821   * @param {number} hw 半宽
+2822   * @param {number} hh 半高
+2823   * @param {number} depth 侧壁厚度
+2824   * @param {Object} colors { top, left, right, edge }
+2825   */
+2826  export function fillSoilBlock(ctx, cx, cy, hw, hh, depth, colors) {
+2827    // 底部投影（先画，被土块覆盖大部分，露出下缘形成悬浮感）
+2828    ctx.save();
+2829    ctx.globalAlpha = 0.16;
+2830    fillDiamond(ctx, cx, cy + depth + 4, hw * 0.96, hh * 0.96, '#1E3A12');
+2831    ctx.restore();
+2832  
+2833    // 左壁：左下三角带
+2834    ctx.beginPath();
+2835    ctx.moveTo(cx - hw, cy);
+2836    ctx.lineTo(cx, cy + hh);
+2837    ctx.lineTo(cx, cy + hh + depth);
+2838    ctx.lineTo(cx - hw, cy + depth);
+2839    ctx.closePath();
+2840    ctx.fillStyle = colors.left;
+2841    ctx.fill();
+2842  
+2843    // 右壁
+2844    ctx.beginPath();
+2845    ctx.moveTo(cx + hw, cy);
+2846    ctx.lineTo(cx, cy + hh);
+2847    ctx.lineTo(cx, cy + hh + depth);
+2848    ctx.lineTo(cx + hw, cy + depth);
+2849    ctx.closePath();
+2850    ctx.fillStyle = colors.right;</pre>
+  <footer class="ftr">第 57 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2851    ctx.fill();
+2852  
+2853    // 顶面
+2854    fillDiamond(ctx, cx, cy, hw, hh, colors.top);
+2855    if (colors.edge) strokeDiamond(ctx, cx, cy, hw, hh, colors.edge, 1.5);
+2856  }
+2857  
+2858  /**
+2859   * 绘制 2.5D 站立作物（茎 + 叶 + 果实，带地面投影）
+2860   * 作物在菱形中心向上生长，用椭圆投影和明暗面营造立体感。
+2861   * @param {number} x 地面中心X
+2862   * @param {number} y 地面中心Y
+2863   * @param {string} color 果实主色
+2864   * @param {number} h 高度（像素）
+2865   * @param {number} stage 生长阶段 0幼苗 1成长 2成熟
+2866   * @param {string} cropId 作物ID（决定造型）
+2867   */
+2868  export function drawIsoCrop(ctx, x, y, color, h, stage, cropId) {
+2869    // 地面投影
+2870    ctx.save();
+2871    ctx.globalAlpha = 0.2;
+2872    fillCircle(ctx, x + 4, y + 3, Math.max(5, h * 0.32), '#20330F');
+2873    ctx.restore();
+2874  
+2875    // 茎（带高光的双色，模拟圆柱）
+2876    ctx.strokeStyle = '#3F7A2E';
+2877    ctx.lineWidth = Math.max(3, 5 - stage);
+2878    ctx.beginPath();
+2879    ctx.moveTo(x, y);
+2880    ctx.lineTo(x, y - h);
+2881    ctx.stroke();
+2882    ctx.strokeStyle = 'rgba(160,220,120,0.7)';
+2883    ctx.lineWidth = 1.5;
+2884    ctx.beginPath();
+2885    ctx.moveTo(x - 1, y - 2);
+2886    ctx.lineTo(x - 1, y - h + 2);
+2887    ctx.stroke();
+2888  
+2889    // 叶片（椭圆，压扁，带叶脉）
+2890    if (stage &gt;= 1) {
+2891      const leafY = y - h * 0.55;
+2892      const lw = 9 + stage * 2;
+2893      for (const dir of [-1, 1]) {
+2894        ctx.save();
+2895        ctx.translate(x + dir * lw * 0.6, leafY);
+2896        ctx.rotate(dir * 0.32);
+2897        ctx.beginPath();
+2898        ctx.ellipse(0, 0, lw, lw * 0.42, 0, 0, Math.PI * 2);
+2899        ctx.fillStyle = '#57A83F';
+2900        ctx.fill();</pre>
+  <footer class="ftr">第 58 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2901        ctx.strokeStyle = '#3F7A2E';
+2902        ctx.lineWidth = 1;
+2903        ctx.beginPath();
+2904        ctx.moveTo(-lw * 0.8, 0);
+2905        ctx.lineTo(lw * 0.8, 0);
+2906        ctx.stroke();
+2907        ctx.restore();
+2908      }
+2909    }
+2910  
+2911    // 果实/主体（立体球：主色圆 + 高光 + 暗面）
+2912    const r = stage === 2 ? 13 : (stage === 1 ? 9 : 5);
+2913    const fy = y - h;
+2914    fillCircle(ctx, x, fy, r, color);
+2915    // 暗面（右下月牙）
+2916    ctx.save();
+2917    ctx.globalAlpha = 0.22;
+2918    fillCircle(ctx, x + r * 0.35, fy + r * 0.3, r * 0.8, '#000');
+2919    ctx.restore();
+2920    // 高光（左上）
+2921    fillCircle(ctx, x - r * 0.32, fy - r * 0.34, Math.max(1.6, r * 0.26), 'rgba(255,255,255,0.75)');
+2922  
+2923    // 成熟作物顶部小叶冠（胡萝卜/玉米的辨识特征）
+2924    if (stage === 2 &amp;&amp; cropId === 'carrot') {
+2925      ctx.strokeStyle = '#4E9E3A';
+2926      ctx.lineWidth = 2.5;
+2927      for (const a of [-0.5, 0, 0.5]) {
+2928        ctx.beginPath();
+2929        ctx.moveTo(x, fy - r * 0.6);
+2930        ctx.lineTo(x + Math.sin(a) * 9, fy - r - 8);
+2931        ctx.stroke();
+2932      }
+2933    }
+2934  }
+2935  
+2936  /**
+2937   * 判断点是否在矩形内
+2938   */
+2939  export function pointInRect(px, py, x, y, w, h) {
+2940    return px &gt;= x &amp;&amp; px &lt;= x + w &amp;&amp; py &gt;= y &amp;&amp; py &lt;= y + h;
+2941  }
+2942  ----- src/utils/fx.js (58 lines) -----
+2943  /**
+2944   * 视觉特效数据层（Hay Day 风格反馈）
+2945   *
+2946   * 设计原则：特效状态放在 ui 上（渲染读、循环推进），逻辑层只负责「生成」，
+2947   * 不碰 Canvas。这样 Node 测试可以直接断言粒子数据，无需真实渲染。
+2948   *
+2949   * 粒子类型：
+2950   *   - floatText：上浮淡出的文字（收获 +N、连击 ×N、金币 +N）</pre>
+  <footer class="ftr">第 59 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+<section class="page">
+  <header class="hdr">真心农场 V0.92 源程序</header>
+  <pre class="code">2951   */
+2952  
+2953  /**
+2954   * 生成一个上浮淡出的飘字
+2955   * @param {Object} ui UI 状态（含 fx 数组）
+2956   * @param {number} x 起始设计坐标X
+2957   * @param {number} y 起始设计坐标Y
+2958   * @param {string} text 文本
+2959   * @param {Object} opts { color, size, life, vy, weight, outline }
+2960   */
+2961  export function spawnFloatText(ui, x, y, text, opts = {}) {
+2962    if (!ui) return;
+2963    if (!Array.isArray(ui.fx)) ui.fx = [];
+2964    ui.fx.push({
+2965      type: 'text',
+2966      x, y,
+2967      text: String(text),
+2968      color: opts.color || '#FFFFFF',
+2969      size: opts.size || 18,
+2970      weight: opts.weight || 'bold',
+2971      outline: opts.outline !== false, // 深色描边，保证任何背景上可读
+2972      life: opts.life ?? 1.0,          // 剩余秒数
+2973      maxLife: opts.life ?? 1.0,
+2974      vy: opts.vy ?? -42,              // 每秒上升像素（负数向上）
+2975      drift: opts.drift ?? (Math.random() - 0.5) * 12, // 轻微横向漂移
+2976    });
+2977    // 粒子上限，防止长时间游玩堆积
+2978    if (ui.fx.length &gt; 60) ui.fx.splice(0, ui.fx.length - 60);
+2979  }
+2980  
+2981  /**
+2982   * 推进所有特效（由主循环每帧调用）
+2983   * @param {Object} ui UI 状态
+2984   * @param {number} dt 距上一帧的秒数
+2985   */
+2986  export function updateFx(ui, dt) {
+2987    if (!ui || !Array.isArray(ui.fx)) return;
+2988    for (let i = ui.fx.length - 1; i &gt;= 0; i--) {
+2989      const p = ui.fx[i];
+2990      p.life -= dt;
+2991      p.y += p.vy * dt;
+2992      p.x += (p.drift || 0) * dt;
+2993      if (p.life &lt;= 0) ui.fx.splice(i, 1);
+2994    }
+2995  }
+2996  
+2997  /** 清空特效（切场景/重开时用） */
+2998  export function clearFx(ui) {
+2999    if (ui) ui.fx = [];
+3000  }</pre>
+  <footer class="ftr">第 60 页 / 共 60 页　（源文件共 15342 行）</footer>
+</section>
+</body></html>

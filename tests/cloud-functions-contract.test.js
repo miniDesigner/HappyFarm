@@ -33,9 +33,9 @@ test('云函数骨架：三个函数目录、wx-server-sdk 依赖与入口齐备
   }
 });
 
-test('hfLogin 幂等建集合：init action + login 触发 + 5 个集合齐全', () => {
+test('hfLogin 幂等建集合：init action + login 触发 + 6 个集合齐全', () => {
   const src = read('cloudfunctions/hfLogin/index.js');
-  const expected = ['hf_users', 'hf_visits', 'hf_purchases', 'hf_invites', 'hf_events'];
+  const expected = ['hf_users', 'hf_visits', 'hf_purchases', 'hf_invites', 'hf_events', 'hf_saves'];
   assert.ok(src.includes("action === 'init'"), '应支持 init action 供 IDE 测试直接建集合');
   assert.ok(src.includes('db.createCollection'), '须用 createCollection 建集合');
   assert.ok(src.includes('_collectionsReady'), '建集合须幂等，避免每次登录重复调用');

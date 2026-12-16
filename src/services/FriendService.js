@@ -24,8 +24,20 @@ let _cloudTried = false;
 let _cloudReady = false;
 
 /**
- * v0.86：云端接入诊断。env 留空 = 使用 IDE 当前选中的默认云环境（wx.cloud.init 不传 env），
- * 不再把 env 非空当作硬条件；切换环境只需在开发者工具点选，无需改代码。
+ * v0.88：云端档案的 avatar 可能是微信 CDN URL（玩家授权后的真实头像）。
+ * 主域不能读取好友关系链头像，列表里统一降级为 emoji 占位，避免把 URL 当文字画出；
+ * 真实微信好友头像只在开放数据域的 sharedCanvas 上呈现。
+ */
+function safeAvatar(value) {
+  const s = String(value || '');
+  if (!s) return '🌱';
+  if (/^https?:\/\//i.test(s)) return '🌾';
+  return s.slice(0, 4);
+}
+
+/**
+ * 云端接入诊断。env 留空 = 使用 wx.cloud.DYNAMIC_CURRENT_ENV（官方当前环境常量），
+ * 不再把 env 非空当作硬条件；发布时在 configs.js 填正式 envId 即可三处对齐。
  */
 export function getCloudStatus() {
   const cfg = getSocialConfig();
@@ -36,7 +48,7 @@ export function getCloudStatus() {
   let reason = '';
   if (!enabled) reason = 'cloud.enabled=false（本地模式）';
   else if (!apiAvailable) reason = '当前环境不支持 wx.cloud（浏览器预览）';
-  else if (!env) reason = '使用 IDE 默认环境（未写死 envId）';
+  else if (!env) reason = '使用 DYNAMIC_CURRENT_ENV（IDE 当前环境，未固化 envId）';
   return {
     enabled, env, functionName, apiAvailable,
     usingDefaultEnv: !env,
@@ -57,9 +69,11 @@ async function call(action, data = {}) {
     if (!_cloudReady) {
       if (!_cloudTried) {
         _cloudTried = true;
-        // v0.86：env 留空时不传 env，由微信开发者工具当前环境决定
-        if (cfg.cloud.env) wx.cloud.init({ env: cfg.cloud.env, traceUser: true });
-        else wx.cloud.init({ traceUser: true });
+        // 与 AuthService.ensureCloud 同一口径：配置 envId 优先，否则用官方当前环境常量
+        const initOptions = { traceUser: true };
+        if (cfg.cloud.env) initOptions.env = cfg.cloud.env;
+        else if (wx.cloud.DYNAMIC_CURRENT_ENV) initOptions.env = wx.cloud.DYNAMIC_CURRENT_ENV;
+        wx.cloud.init(initOptions);
       }
       _cloudReady = true;
     }
@@ -112,7 +126,7 @@ export function filterNewspaperListings(listings, level, count = 40) {
     .map(l => ({
       ownerId: String(l.ownerId || l.ownerOpenid || ''),
       ownerName: l.ownerName || l.name || '农场好友',
-      ownerAvatar: l.ownerAvatar || l.avatar || '🌱',
+      ownerAvatar: safeAvatar(l.ownerAvatar || l.avatar),
       ownerLevel: Number(l.ownerLevel || l.level) || 1,
       ownerTitle: l.ownerTitle || l.title || '新农夫',
       goodId: String(l.goodId || ''),
@@ -180,7 +194,7 @@ export async function getNewspaper(level = 1, count) {
       owners[ownerId] = {
         friend: {
           id: ownerId, name: l.ownerName || l.name || '农场好友',
-          avatar: l.ownerAvatar || l.avatar || '🌱',
+          avatar: safeAvatar(l.ownerAvatar || l.avatar),
           level: Number(l.ownerLevel || l.level) || 1,
           title: l.ownerTitle || l.title || '新农夫',
           desc: '邮报上的农场主', source: 'cloud', isSystem: false,
@@ -231,7 +245,7 @@ export async function listCloudFriends() {
     .map(f => ({
       id: String(f.id || f.openid || ''),
       name: f.name || '农场好友',
-      avatar: f.avatar || '🌱',
+      avatar: safeAvatar(f.avatar),
       level: Number(f.level) || 1,
       title: f.title || '新农夫',
       desc: f.desc || '云端好友',
@@ -268,8 +282,40 @@ export async function sendInvite() {
   return { ok: true, inviteCode: res?.inviteCode || 'HF-MORUO' };
 }
 
+/**
+ * v0.88：把自己的农场摘要写入微信托管数据（wx.setUserCloudStorage）。
+ * 只有托管过数据的玩家才会被微信视为「玩过本游戏」，才会出现在好友的开放数据域列表里。
+ * 单条 value 限制 1KB，摘要固定 5 个数字字段，远低于上限；失败静默降级。
+ */
+export function publishFarmSummary(summary = {}) {
+  if (typeof wx === 'undefined' || typeof wx.setUserCloudStorage !== 'function') {
+    return Promise.resolve(false);
+  }
+  const toInt = (v, min = 0) => Math.max(min, Math.floor(Number(v) || 0));
+  const farm = {
+    lv: toInt(summary.lv, 1),
+    gold: toInt(summary.gold),
+    crops: toInt(summary.crops),
+    animals: toInt(summary.animals),
+    workshops: toInt(summary.workshops),
+  };
+  const value = JSON.stringify(farm);
+  if (value.length > 900) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    try {
+      wx.setUserCloudStorage({
+        KVDataList: [{ key: 'farm', value }],
+        success: () => resolve(true),
+        fail: () => resolve(false),
+      });
+    } catch (err) {
+      resolve(false);
+    }
+  });
+}
+
 export default {
   isCloudEnabled, getCloudStatus, getMoruoFriend, getMoruoFarm, listCloudFriends,
   fetchFarm, recordVisit, submitPurchase, sendInvite,
-  getNewspaper, filterNewspaperListings,
+  getNewspaper, filterNewspaperListings, publishFarmSummary,
 };

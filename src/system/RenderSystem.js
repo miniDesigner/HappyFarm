@@ -25,6 +25,11 @@ import {
 import { isoParams, gridToScreen } from '../utils/iso.js';
 import { computeViewport } from '../utils/viewport.js';
 import { drawPropLabel } from '../utils/scene.js';
+import WxProfileService from '../services/WxProfileService.js';
+import OpenDataBridge from '../services/OpenDataBridge.js';
+import ComplianceService, {
+  HEALTH_ADMONITION_LINES, AGE_RATING, LEGAL_DOCS, LEGAL_TABS,
+} from '../services/ComplianceService.js';
 import {
   drawSceneBackground, getSceneArtObjects, drawClearableObstacles,
   drawArtBarn, drawArtGranary, drawArtWorkshop, drawArtHouse,
@@ -168,6 +173,17 @@ class RenderSystem {
   }
 
   /**
+   * 设计坐标 → 屏幕逻辑坐标（wx.createUserInfoButton 的 style 用屏幕逻辑像素）
+   */
+  designToScreen(x, y) {
+    return {
+      left: this.offsetX + x * this.scale,
+      top: this.offsetY + y * this.scale,
+      scale: this.scale,
+    };
+  }
+
+  /**
    * 主渲染入口
    * @param {GameState} state 游戏状态
    * @param {Object} ui UI 状态（当前面板、选中地块等）
@@ -181,6 +197,13 @@ class RenderSystem {
     // 平移+缩放到设计坐标系
     ctx.translate(this.offsetX, this.offsetY);
     ctx.scale(this.scale, this.scale);
+
+    // v0.89：启动 Loading 直接短路渲染，不注册任何热区，防止加载期误触场景
+    if (ui.loading) {
+      this._drawLoading(ctx, ui.loading);
+      ctx.restore();
+      return;
+    }
 
     const colors = getGameConfig().colors;
     // 天空渐变背景（固定在视口，云朵随相机做视差）
@@ -203,10 +226,12 @@ class RenderSystem {
     ui._placedBuildingRects = {};
     // v0.55：访问好友时整屏切换到好友农场场景，自己的场景热区一律不注册。
     const visitingFriend = !!(state.social && state.social.visiting);
+    const wechatVisit = visitingFriend && state.social.visiting.source === 'wechat';
     if (visitingFriend) {
       ui._modalRect = null;
       ui._modalClose = null;
-      this._drawFriendWorld(ctx, state, ui);
+      // v0.88：微信好友农场由开放域绘制，主域只贴 sharedCanvas，不再画自己的场景
+      if (!wechatVisit) this._drawFriendWorld(ctx, state, ui);
     } else {
       const sceneQueue = this._buildSceneQueue(ctx, state, ui);
       for (const obj of sceneQueue) obj.draw(ctx);
@@ -215,14 +240,19 @@ class RenderSystem {
     ctx.restore();
 
     // ===== UI 层：固定在视口，不随相机移动 =====
-    this._drawTopBar(ctx, state);
+    // 微信好友场景的顶部信息条由开放域画在 sharedCanvas 上，主域顶栏跳过避免重叠
+    if (!wechatVisit) this._drawTopBar(ctx, state);
     if (visitingFriend) {
-      // v0.57：好友场景可拖动浏览，摊位不再默认展开；只留顶部信息条 + 底部轻提示。
-      // 商品热区每帧重建，仅在点击好友摊位打开弹窗后注册。
-      ui._friendGoodRects = {};
-      this._drawFriendVisitHud(ctx, state, ui);
-      if (ui.panel === 'friendStall') this._drawFriendStallPanel(ctx, state, ui);
-      else this._drawFriendVisitHint(ctx, ui);
+      if (wechatVisit) {
+        this._drawWechatFriendFarm(ctx, ui);
+      } else {
+        // v0.57：好友场景可拖动浏览，摊位不再默认展开；只留顶部信息条 + 底部轻提示。
+        // 商品热区每帧重建，仅在点击好友摊位打开弹窗后注册。
+        ui._friendGoodRects = {};
+        this._drawFriendVisitHud(ctx, state, ui);
+        if (ui.panel === 'friendStall') this._drawFriendStallPanel(ctx, state, ui);
+        else this._drawFriendVisitHint(ctx, ui);
+      }
     } else {
       this._drawDemoHud(ctx, state);   // 十一步 Demo 当前目标条（不注册热区、不吞点击）
       this._drawSystemButtons(ctx, ui); // v0.8：左下角商店系统按钮（固定视口，热区为屏幕坐标）
@@ -266,8 +296,179 @@ class RenderSystem {
     if (ui.panel === 'welcome' && !visitingFriend) this._drawWelcomePanel(ctx, state, ui);
     // 视觉特效（飘字）—— 置于最上层
     this._drawFx(ctx, ui);
+    // v0.90：适龄确认弹窗（规范 B-1）置于最顶层，遮罩+官方图标+健康忠告
+    if (ui.ageConfirm && ui.panel !== 'legal') this._drawAgeConfirm(ctx, ui);
+    // 合规入口（用户协议 / 隐私政策 / 实名引导）：可从适龄弹窗或玩家信息面板打开，
+    // 永远画在最上层，保证从适龄弹窗进入时不会被遮罩挡住。
+    if (ui.panel === 'legal') this._drawLegalPanel(ctx, ui);
 
     ctx.restore();
+  }
+
+  /**
+   * v0.90 适龄提示确认弹窗（规范 B-1）：复用 Loading 的官方 8+ 图标资源，
+   * 玩家确认后才进入 Stage C 隐私授权链路。热区由本方法注册，与绘制同源。
+   */
+  _drawAgeConfirm(ctx, ui) {
+    ctx.fillStyle = 'rgba(20,36,26,0.62)';
+    ctx.fillRect(0, 0, DESIGN_W, this.viewH);
+
+    const w = 316, h = 424, x = (DESIGN_W - w) / 2, y = (this.viewH - h) / 2;
+    fillWoodPanel(ctx, x, y, w, h, 20);
+    drawText(ctx, '适龄提示', DESIGN_W / 2, y + 28, {
+      size: 19, color: '#4A3B2A', weight: 'bold',
+    });
+
+    // 官方 CADPA 8+ 原图（与 Loading 同资源）
+    const iconW = 88, iconH = 109, ix = (DESIGN_W - iconW) / 2, iy = y + 46;
+    const ageIcon = ComplianceService.getAgeIcon();
+    if (ageIcon) {
+      ctx.drawImage(ageIcon, ix, iy, iconW, iconH);
+    } else {
+      fillRoundRect(ctx, ix, iy, iconW, iconH, 10, '#2E9E5B');
+      drawText(ctx, AGE_RATING, DESIGN_W / 2, iy + iconH / 2, {
+        size: 32, color: '#FFFFFF', weight: 'bold',
+      });
+    }
+
+    HEALTH_ADMONITION_LINES.forEach((line, i) => {
+      drawText(ctx, line, DESIGN_W / 2, y + 182 + i * 21, {
+        size: 11, color: '#5A4A32',
+      });
+    });
+    drawText(ctx, `本游戏适合 ${AGE_RATING.replace('+', '')} 周岁及以上玩家`, DESIGN_W / 2, y + 278, {
+      size: 12, color: '#2E7A3B', weight: 'bold',
+    });
+
+    // 实名认证引导（微信平台统一实名，本按钮只做查询引导，不收集身份信息）
+    const rw = 236, rh = 34, rx = (DESIGN_W - rw) / 2, ry = y + 298;
+    fillRoundRect(ctx, rx, ry, rw, rh, 10, '#F4E6C4');
+    strokeRoundRect(ctx, rx, ry, rw, rh, 10, '#C9A24B', 1.5);
+    drawText(ctx, '实名认证引导', DESIGN_W / 2, ry + rh / 2, {
+      size: 14, color: '#8A5A20', weight: 'bold',
+    });
+    ui._ageRealNameRect = { x: rx, y: ry, w: rw, h: rh };
+
+    const bw = 236, bh = 42, bx = (DESIGN_W - bw) / 2, by = y + h - 62;
+    fillRoundRect(ctx, bx, by, bw, bh, 12, '#2E7A3B');
+    drawText(ctx, '已知悉，进入游戏', DESIGN_W / 2, by + bh / 2, {
+      size: 16, color: '#FFFFFF', weight: 'bold',
+    });
+    ui._ageConfirmRect = { x: bx, y: by, w: bw, h: bh };
+  }
+
+  /**
+   * 合规入口面板：用户协议 / 隐私政策 / 实名认证与防沉迷。
+   * 数据来自 ComplianceService.LEGAL_DOCS，与申报材料同口径；热区与绘制同源。
+   */
+  _drawLegalPanel(ctx, ui) {
+    this._drawModalBg(ctx);
+    const pw = DESIGN_W - 20, ph = Math.min(this.viewH - 40, 520);
+    const px = 10, py = (this.viewH - ph) / 2;
+    fillWoodPanel(ctx, px, py, pw, ph, 18);
+    ui._legalRect = { x: px, y: py, w: pw, h: ph };
+
+    const active = LEGAL_TABS.includes(ui.legalTab) ? ui.legalTab : LEGAL_TABS[0];
+    ui.legalTab = active;
+    const tabW = (pw - 28) / 3;
+    ui._legalTabRects = {};
+    LEGAL_TABS.forEach((key, i) => {
+      const tx = px + 14 + i * tabW, ty = py + 12;
+      const on = key === active;
+      fillRoundRect(ctx, tx, ty, tabW - 4, 30, 8, on ? '#2E7A3B' : '#EFE1BD');
+      drawText(ctx, LEGAL_DOCS[key].title, tx + (tabW - 4) / 2, ty + 15, {
+        size: 11, color: on ? '#FFFFFF' : '#6B5B49', weight: on ? 'bold' : 'normal',
+      });
+      ui._legalTabRects[key] = { x: tx, y: ty, w: tabW - 4, h: 30 };
+    });
+
+    const doc = LEGAL_DOCS[active];
+    drawText(ctx, doc.title, DESIGN_W / 2, py + 62, {
+      size: 15, color: '#4A3B2A', weight: 'bold',
+    });
+    let lineY = py + 86;
+    doc.lines.forEach((line) => {
+      if (!line) { lineY += 8; return; }
+      drawText(ctx, line, px + 20, lineY, {
+        size: 10, color: '#5A4A32', align: 'left',
+      });
+      lineY += 17;
+    });
+
+    drawText(ctx, '✕ 关闭', DESIGN_W / 2, py + ph - 16, { size: 13, color: '#6B5B49' });
+    ui._legalClose = { x: DESIGN_W / 2 - 50, y: py + ph - 40, w: 100, h: 32 };
+  }
+
+  /**
+   * v0.89 启动 Loading 画面。
+   * 不依赖 GameState——state.init() 之前就要能画，避免白屏。
+   * @param {{text?:string, progress?:number}} loading
+   */
+  drawLoading(loading = {}) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.fillStyle = '#5BA8D4';
+    ctx.fillRect(0, 0, this.screenW, this.screenH);
+    ctx.translate(this.offsetX, this.offsetY);
+    ctx.scale(this.scale, this.scale);
+    this._drawLoading(ctx, loading);
+    ctx.restore();
+  }
+
+  /** Loading 内容层（调用方已完成清屏与视口变换） */
+  _drawLoading(ctx, loading) {
+    this._drawBackground(ctx, getGameConfig().colors, { time: 0 });
+    const cx = DESIGN_W / 2;
+    const cy = this.viewH / 2;
+    ctx.fillStyle = 'rgba(24,52,38,0.32)';
+    ctx.fillRect(0, 0, DESIGN_W, this.viewH);
+
+    // v0.90：主木牌上移，给底部合规条留出空间（规范 B-1 强制常驻）
+    const cw = 280, ch = 172, x = cx - cw / 2, y = cy - ch / 2 - 52;
+    fillWoodPanel(ctx, x, y, cw, ch, 18);
+    drawText(ctx, '🌾', cx, y + 42, { size: 36 });
+    drawText(ctx, '真心农场', cx, y + 80, { size: 24, color: '#4A3B2A', weight: 'bold' });
+    drawText(ctx, loading.text || '正在进入农场…', cx, y + 106,
+      { size: 12, color: '#7A6A52' });
+    const p = Math.max(0, Math.min(1, Number(loading.progress) || 0));
+    drawProgressBar(ctx, x + 28, y + 128, cw - 56, 10, p, 'rgba(0,0,0,0.14)', '#2E7A3B');
+    drawText(ctx, `${Math.round(p * 100)}%`, cx, y + 156, { size: 10, color: '#9A8A72' });
+
+    this._drawComplianceStrip(ctx);
+  }
+
+  /**
+   * v0.90：《健康游戏忠告》全文 + CADPA 官方 8+ 标识常驻条（规范 B-1）。
+   * 图标取自包内 assets/age-rating/CADPA_8plus.png（官方原件逐字节复制，非手绘）；
+   * 首帧图片未就绪时用 8+ 文字占位，加载完成后下一帧自动替换为原图。
+   */
+  _drawComplianceStrip(ctx) {
+    const h = 128, y = this.viewH - h - 12;
+    fillRoundRect(ctx, 16, y, DESIGN_W - 32, h, 12, 'rgba(255,252,240,0.94)');
+    strokeRoundRect(ctx, 16, y, DESIGN_W - 32, h, 12, '#C9A24B', 1.5);
+
+    // 官方适龄标识（规范最小边长 ≥ 屏幕最小边 1/10 = 40px）
+    const iconSize = 48, ix = 26, iy = y + (h - iconSize) / 2;
+    const ageIcon = ComplianceService.getAgeIcon();
+    if (ageIcon) {
+      ctx.drawImage(ageIcon, ix, iy, iconSize, iconSize * (1070 / 864));
+    } else {
+      fillRoundRect(ctx, ix, iy + 4, iconSize, iconSize - 8, 8, '#2E9E5B');
+      drawText(ctx, AGE_RATING, ix + iconSize / 2, iy + iconSize / 2, {
+        size: 20, color: '#FFFFFF', weight: 'bold',
+      });
+    }
+
+    // 健康游戏忠告标题 + 四行全文（官方逐字）
+    const tx = ix + iconSize + 14, ty = y + 18;
+    drawText(ctx, '健康游戏忠告', tx, ty, {
+      size: 11, color: '#8A5A20', weight: 'bold', align: 'left',
+    });
+    HEALTH_ADMONITION_LINES.forEach((line, i) => {
+      drawText(ctx, line, tx, ty + 20 + i * 21, {
+        size: 10, color: '#5A4A32', align: 'left',
+      });
+    });
   }
 
   /** 绘制渐变天空背景 */
@@ -1064,15 +1265,17 @@ class RenderSystem {
       size: 18, color: colors.text, weight: 'bold',
     });
     drawText(ctx, '✕', px + pw - 32, py + 30, { size: 16, color: colors.textLight });
-    const synced = state.social?.friendsSource === 'cloud';
-    drawText(ctx, synced ? '云端好友已同步 · 点好友去参观' : '未连接云端 · 先访问系统好友摩若',
+    const openDataReady = OpenDataBridge.isReady();
+    const synced = state.social?.friendsSource === 'cloud' || state.social?.friendsSource === 'wechat';
+    drawText(ctx,
+      openDataReady ? '微信好友已同步 · 点好友参观农场'
+        : (synced ? '云端好友已同步 · 点好友去参观' : '未连接微信 · 先访问系统好友摩若'),
       px + pw / 2, py + 52, { size: 10, color: colors.textLight });
 
-    const friends = state.getFriendViews().slice(0, 4);
     ui._friendRects = {};
+    ui._wechatFriendRowRects = {};
     const rowH = 66, gap = 8, top = py + 64;
-    friends.forEach((f, i) => {
-      const y = top + i * (rowH + gap);
+    const drawFriendRow = (f, y) => {
       fillRoundRect(ctx, px + 14, y, pw - 28, rowH, 12, '#FFF6E2');
       strokeRoundRect(ctx, px + 14, y, pw - 28, rowH, 12, f.isSystem ? '#C9A2D8' : '#E0B96A', 2);
       drawText(ctx, f.avatar || '🌱', px + 42, y + 33, { size: 26 });
@@ -1084,7 +1287,26 @@ class RenderSystem {
       fillRoundRect(ctx, px + pw - 100, y + 16, 70, 34, 10, '#2E7A3B');
       drawText(ctx, '参观', px + pw - 65, y + 38, { size: 13, color: '#FFFFFF', weight: 'bold' });
       ui._friendRects[f.id] = { x: px + 14, y, w: pw - 28, h: rowH };
-    });
+    };
+
+    if (openDataReady) {
+      // v0.88：第 0 行系统好友由主域绘制；微信好友由开放域画到 sharedCanvas，主域只贴图
+      const systemFriend = state.getFriendViews().find(f => f.isSystem);
+      if (systemFriend) drawFriendRow(systemFriend, top);
+      const openCanvas = OpenDataBridge.getCanvas();
+      if (openCanvas) {
+        const listH = (rowH + gap) * 4;
+        ctx.drawImage(openCanvas, 0, 0, openCanvas.width, Math.min(openCanvas.height, listH),
+          px + 14, top, pw - 28, listH);
+      }
+      for (let i = 0; i < 3; i += 1) {
+        ui._wechatFriendRowRects[i] = {
+          x: px + 14, y: top + (i + 1) * (rowH + gap), w: pw - 28, h: rowH,
+        };
+      }
+    } else {
+      state.getFriendViews().slice(0, 4).forEach((f, i) => drawFriendRow(f, top + i * (rowH + gap)));
+    }
 
     const by = py + ph - 68;
     fillRoundRect(ctx, px + 40, by, pw - 80, 42, 12, '#2E6FA8');
@@ -1296,6 +1518,26 @@ class RenderSystem {
     drawText(ctx, `${v.avatar || '🌱'} ${v.name}`, 196, 43, {
       size: 12, color: colors.text, weight: 'bold',
     });
+  }
+
+  /**
+   * v0.88：微信好友农场视图——开放数据域画关系链内容到 sharedCanvas，主域只贴图。
+   * 返回按钮由主域按设计坐标注册热区，开放域不处理点击（单向通信，无数据回传）。
+   */
+  _drawWechatFriendFarm(ctx, ui) {
+    const openCanvas = OpenDataBridge.getCanvas();
+    if (openCanvas) {
+      ctx.drawImage(openCanvas, 0, 0, openCanvas.width, openCanvas.height,
+        0, 0, DESIGN_W, this.viewH);
+    } else {
+      ctx.fillStyle = '#8FC46A';
+      ctx.fillRect(0, 0, DESIGN_W, this.viewH);
+      drawText(ctx, '当前环境不支持微信好友农场', DESIGN_W / 2, this.viewH / 2,
+        { size: 14, color: '#FFFFFF', align: 'center' });
+    }
+    // 与开放域 drawFarm 中「返回」按钮位置一致（x=W-100,y=22,w=80,h=32）
+    ui._friendSceneBackRect = { x: DESIGN_W - 100, y: 22, w: 80, h: 32 };
+    ui._friendGoodRects = {};
   }
 
   /** v0.55：好友场景顶部信息条（替代自己的 Demo 目标条，含返回热区） */
@@ -1972,19 +2214,42 @@ class RenderSystem {
     const colors = getGameConfig().colors;
     this._drawModalBg(ctx);
     // v0.51：移除振动开关后面板收紧 42px，只读信息上移，避免空出一行
-    const pw = DESIGN_W - 32, ph = 458, px = 16, py = (this.viewH - ph) / 2;
+    const pw = DESIGN_W - 32, ph = 510, px = 16, py = (this.viewH - ph) / 2;
     ui._modalRect = { x: px, y: py, w: pw, h: ph };
     fillWoodPanel(ctx, px, py, pw, ph, 20);
     drawText(ctx, '🏠 玩家信息', DESIGN_W / 2, py + 27, { size: 18, color: '#4A3B2A', weight: 'bold' });
+
+    // v0.88：未授权微信头像昵称时给一个显式入口；wx.createUserInfoButton 必须由用户点击触发
+    const canAuthWx = typeof wx !== 'undefined' && typeof wx.createUserInfoButton === 'function';
+    if (canAuthWx && !WxProfileService.getProfile()?.avatarUrl) {
+      fillRoundRect(ctx, px + pw - 112, py + 13, 96, 28, 9, '#2E7A3B');
+      drawText(ctx, '微信头像昵称', px + pw - 64, py + 27,
+        { size: 11, color: '#FFFFFF', weight: 'bold' });
+      ui._playerWxAuthRect = { x: px + pw - 112, y: py + 13, w: 96, h: 28 };
+    } else {
+      ui._playerWxAuthRect = null;
+    }
 
     const p = state.player;
     const info = state.getLevelInfo();
     const cardX = px + 14, cardY = py + 44, cardW = pw - 28, cardH = 104;
     fillRoundRect(ctx, cardX, cardY, cardW, cardH, 14, '#FFF4DC');
     strokeRoundRect(ctx, cardX, cardY, cardW, cardH, 14, '#E0B96A', 2);
+    // v0.88：已授权时用真实微信头像（wx.createImage 加载微信 CDN），未授权保留 emoji
+    const wxProfile = WxProfileService.getProfile();
+    const avatarImg = WxProfileService.getAvatarImage();
     fillCircle(ctx, cardX + 38, cardY + 38, 25, '#F2D49B');
-    drawText(ctx, '🙂', cardX + 38, cardY + 38, { size: 24 });
-    drawText(ctx, p.levelTitle || '农场新手', cardX + 74, cardY + 24,
+    if (avatarImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cardX + 38, cardY + 38, 25, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(avatarImg, cardX + 13, cardY + 13, 50, 50);
+      ctx.restore();
+    } else {
+      drawText(ctx, wxProfile ? '🌾' : '🙂', cardX + 38, cardY + 38, { size: 24 });
+    }
+    drawText(ctx, wxProfile?.nickName || p.levelTitle || '农场新手', cardX + 74, cardY + 24,
       { size: 15, color: '#4A3B2A', weight: 'bold', align: 'left' });
     drawText(ctx, `Lv.${info.level}`, cardX + 74, cardY + 46,
       { size: 12, color: colors.textLight, align: 'left' });
@@ -2040,6 +2305,14 @@ class RenderSystem {
       ui._playerSettingRects[key] = { x: cx, y: cy, w: cw, h: ch };
     });
 
+    // 合规入口：从玩家住房面板进入，不新增系统按钮（遵守"功能归建筑"铁律）
+    const lx = px + 14, ly = py + 346, lw = pw - 28, lh = 38;
+    fillRoundRect(ctx, lx, ly, lw, lh, 10, '#F4E6C4');
+    strokeRoundRect(ctx, lx, ly, lw, lh, 10, '#C9A24B', 1.5);
+    drawText(ctx, '用户协议 · 隐私政策 · 实名引导', DESIGN_W / 2, ly + lh / 2,
+      { size: 12, color: '#8A5A20', weight: 'bold' });
+    ui._playerLegalRect = { x: lx, y: ly, w: lw, h: lh };
+
     const d = p.lastSaveAt ? new Date(p.lastSaveAt * 1000) : null;
     const pad = n => String(n).padStart(2, '0');
     const stamp = d ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` : '尚未存档';
@@ -2049,7 +2322,7 @@ class RenderSystem {
       ['上次存档', stamp],
     ];
     readonlyRows.forEach(([label, value], i) => {
-      const cy = py + 360 + i * 20;
+      const cy = py + 396 + i * 20;
       drawText(ctx, label, px + 18, cy, { size: 10, color: colors.textLight, align: 'left' });
       drawText(ctx, value, px + pw - 18, cy, { size: 10, color: '#6B6355', align: 'right' });
     });

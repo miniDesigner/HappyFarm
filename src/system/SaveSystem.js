@@ -11,11 +11,12 @@ const LEGACY_SAVE_KEY = 'happfarm_save_v1';
 
 class SaveSystem {
   /**
-   * 保存游戏状态
+   * 组装存档 payload（v0.87：与写入介质解耦，云端备份复用同一份结构）
    * @param {Object} state 需保存的状态：{ player, tiles, workshop }
+   * @returns {Object} 可 JSON 序列化的存档对象
    */
-  static save(state) {
-    const payload = {
+  static buildPayload(state) {
+    return {
       version: 1,
       savedAt: Math.floor(Date.now() / 1000),
       player: state.player.toJSON(),
@@ -31,12 +32,27 @@ class SaveSystem {
       // v0.80：长线经营（渠道限额/成就/图鉴/自动化）随档持久化；旧档缺字段由 GameState 补默认
       business: state.getBusinessSaveData ? state.getBusinessSaveData() : null,
     };
-    const data = JSON.stringify(payload);
+  }
+
+  /**
+   * 写入本地存档（v0.87：也用于把云端较新的档落地到本机）
+   * @param {Object} payload SaveSystem.buildPayload 生成的结构
+   */
+  static writePayload(payload) {
+    const data = typeof payload === 'string' ? payload : JSON.stringify(payload);
     if (typeof wx !== 'undefined' && wx.setStorageSync) {
       wx.setStorageSync(SAVE_KEY, data);
     } else {
       localStorage.setItem(SAVE_KEY, data);
     }
+  }
+
+  /**
+   * 保存游戏状态（本地永远是第一写入方，云端异步跟随）
+   * @param {Object} state 需保存的状态：{ player, tiles, workshop }
+   */
+  static save(state) {
+    this.writePayload(this.buildPayload(state));
   }
 
   /**

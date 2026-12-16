@@ -1,5 +1,5 @@
 /**
- * 欢乐农场 - 微信小游戏入口
+ * 真心农场 - 微信小游戏入口（内部代号 HappyFarm）
  *
  * 职责（保持精简，游戏逻辑全部在 src/game/Game.js）：
  *  1. 创建 Canvas + 高分屏适配
@@ -35,7 +35,7 @@ if (typeof wx.onWindowResize === 'function') {
 // ============ 3. 被动分享 ============
 if (typeof wx.onShareAppMessage === 'function') {
   wx.onShareAppMessage(() => ({
-    title: '欢乐农场 - 来我的农场串门吧！',
+    title: '真心农场 - 来我的农场串门吧！',
   }));
 }
 

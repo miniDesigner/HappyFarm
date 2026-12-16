@@ -38,7 +38,7 @@ function createMockCtx() {
   });
 }
 
-function makeHarness({ wxTouch = false } = {}) {
+function makeHarness({ wxTouch = false, canvasDom = true } = {}) {
   SaveSystem.clear();
   const state = new GameState();
   state.init();
@@ -56,9 +56,12 @@ function makeHarness({ wxTouch = false } = {}) {
 
   const canvasListeners = {};
   const canvas = {
-    addEventListener(type, cb) { (canvasListeners[type] ||= []).push(cb); },
     getBoundingClientRect() { return { left: 0, top: 0 }; },
   };
+  // 真机/开发者工具 wx.createCanvas() 无 DOM 事件方法；浏览器预览才有
+  if (canvasDom) {
+    canvas.addEventListener = (type, cb) => { (canvasListeners[type] ||= []).push(cb); };
+  }
 
   const wxListeners = {};
   let hadWx = false, savedWx;
@@ -110,6 +113,16 @@ test('wx 环境：全局 API 与 canvas DOM 双绑定，同源手势只处理一
   assert.ok(h.wxListeners.touchcancel?.length, 'wx.onTouchCancel 已注册');
   assert.ok(h.canvasListeners.touchstart?.length, 'canvas DOM 触摸也绑定（兜底路径）');
   assert.ok(h.canvasListeners.touchend?.length, 'canvas DOM touchend 也绑定');
+  h.cleanup();
+});
+
+test('v0.89 真机 canvas 无 addEventListener：window 存在也不抛错，wx 触摸照常绑定', () => {
+  const h = makeHarness({ wxTouch: true, canvasDom: false });
+  assert.equal(Object.keys(h.canvasListeners).length, 0, '真机 canvas 不应触碰 DOM 事件方法');
+  assert.ok(h.wxListeners.touchstart?.length, 'wx 触摸必须照常绑定，输入链路不能断');
+  h.fire('touchstart', 100, 100);
+  assert.ok(h.preventedCount >= 1, 'wx 路径仍能正常处理触摸');
+  h.fire('touchend', 100, 100);
   h.cleanup();
 });
 

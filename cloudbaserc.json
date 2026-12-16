@@ -1,0 +1,20 @@
+{
+  "_comment": "云环境 ID 三处对齐的配置文件。发布前把 envId 替换为微信开发者工具分配的真实环境 ID，并同步 src/data/configs.js 的 cloud.env 与各云函数目录 config.json。未开通云环境时保留占位符，运行时代码会自动走 wx.cloud.DYNAMIC_CURRENT_ENV，不读取本文件。",
+  "version": "2.0",
+  "envId": "【待填：微信云环境ID】",
+  "functionRoot": "cloudfunctions/",
+  "functions": [
+    {
+      "name": "hfLogin",
+      "timeout": 20
+    },
+    {
+      "name": "hfSocial",
+      "timeout": 20
+    },
+    {
+      "name": "hfAnalytics",
+      "timeout": 20
+    }
+  ]
+}

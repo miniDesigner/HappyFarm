@@ -1,5 +1,5 @@
 /**
- * hfAnalytics 云函数 —— 后台统计落库（v0.78 骨架版）
+ * hfAnalytics 云函数 —— 后台统计落库（v0.92）
  *
  * 与客户端 src/services/AnalyticsService.js 的 flush() 对应：
  *   callFunction({ name:'hfAnalytics', data:{ action:'track', events } })
@@ -7,7 +7,9 @@
  *
  * 设计原则：
  * 1. 服务端再过一遍事件白名单与隐私键，客户端清洗不算数（防御纵深）。
- * 2.OPENID 一律取服务端上下文，忽略客户端 payload 里的任何身份字段。
+ * 2. OPENID 只取服务端上下文，忽略客户端 payload 里的任何身份字段；
+ *    落库字段为 player_id = wx_acc_<openid>（三层身份口径的埋点层），
+ *    **不把原始 openid / unionId 写进 hf_events**，避免隐私数据与运营平台混用。
  * 3. 单批最多 50 条，超出截断；写入失败只记日志并返回 ok:false，不影响游戏。
  *
  * 数据集合：hf_events —— 需先在项目云开发控制台创建，权限建议「仅管理端可读写」。
@@ -62,11 +64,13 @@ exports.main = async (event = {}) => {
 
   const { OPENID } = cloud.getWXContext();
   const receivedAt = Date.now();
+  // 只在埋点层加 wx_ 来源前缀；原始 openid 不落库、不用于统计身份以外的任何用途
+  const playerId = OPENID ? 'wx_acc_' + OPENID : '';
   const rows = event.events
     .slice(0, MAX_BATCH)
     .filter(e => e && WHITELIST.has(e.event))
     .map(e => ({
-      openid: OPENID || '',              // 服务端身份覆盖客户端任何字段
+      player_id: playerId,               // 埋点身份，服务端上下文派生
       event: e.event,
       clientTs: Number(e.ts) || receivedAt,
       payload: sanitize(e.payload),

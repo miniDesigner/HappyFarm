@@ -25,9 +25,13 @@ project.private.config.json
 # 浏览器自动化临时产物
 .playwright-cli/
 *.png
+# 申报材料截图与官方适龄标识素材属交付物，需进版本库（放在 *.png 之后作为例外）
+!docs/申报/**/截图/**/*.png
+# 包内适龄提示官方图标（CADPA 原件，游戏首屏与确认弹窗复用）
+!assets/age-rating/*.png
 
-# WorkBuddy 工作日志（本地记忆，非项目交付物）
-.workbuddy/
+# WorkBuddy 工作区数据：按新项目流程规范 Stage A A5 纳入 git，不排除 .workbuddy/
+# （工作日志随项目版本化，便于跨设备追溯；提交前仍按目标文件暂存，避免夹带本地配置）
 
 # 本地回滚快照（体积大，仅留本地，不进版本库）
 .backup/

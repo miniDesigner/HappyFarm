@@ -4,12 +4,13 @@
  * 所有数值配置在此维护，策划修改本文件的对象字面量即可生效，无需改动逻辑代码。
  * 采用 ES 模块导出，微信小游戏与浏览器预览环境均原生支持，无需 fetch/fs。
  *
- * 数值来源：《欢乐农场》GDD v0.2 第 5 章数值设计框架（Demo 基线，待调优）。
+ * 数值来源：《真心农场》GDD v0.2 第 5 章数值设计框架（Demo 基线，待调优）。
+ * 命名口径：申报名与运行时名称统一为「真心农场」；HappyFarm / 欢乐农场仅为历史内部代号。
  */
 
 /** 游戏全局配置（颜色、农场尺寸、经济初值、动画时长） */
 export const GAME = {
-  name: '欢乐农场',
+  name: '真心农场',
   version: '0.1.0-demo',
   colors: {
     grass: '#8FD14F',
@@ -319,15 +320,16 @@ export const GAME = {
   },
   /**
    * v0.86 社交 + 云端接入：好友 / 摊位 / 邮报 / 登录 / 埋点统一走云开发。
-   * env 留空 = 使用微信开发者工具当前选中的默认环境（wx.cloud.init 不传 env），
-   * 切换环境只需在 IDE 点选，不用改代码或重新上传。
+   * env 留空 = 使用 wx.cloud.DYNAMIC_CURRENT_ENV（微信官方"当前环境"常量，
+   * 与 IDE 选中的环境一致，换机器后不会串到硬编码的旧环境）；
+   * 正式发布时把云环境 ID 填入此处，客户端 / 云函数 / 申报文档三处保持一致。
    * cloud.enabled=false 时全部降级本地（摩若 + 模拟邮报），游戏照常可玩。
    * 云函数：hfLogin（登录身份） / hfSocial（好友邮报） / hfAnalytics（埋点）。
    */
   social: {
     cloud: {
       enabled: true,
-      env: '',            // 留空 = IDE 默认环境；写死 envId 则仅在该环境生效
+      env: '',            // 留空 = wx.cloud.DYNAMIC_CURRENT_ENV；发布时填正式云环境 ID
       functionName: 'hfSocial',
     },
     dailyBuyLimit: 5,     // 每日从好友摊位购买次数上限（次日重置）

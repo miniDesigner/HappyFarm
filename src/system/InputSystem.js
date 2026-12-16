@@ -7,6 +7,10 @@
 
 import RenderSystem from './RenderSystem.js';
 import { pointInRect } from '../utils/draw.js';
+import WxProfileService from '../services/WxProfileService.js';
+import OpenDataBridge from '../services/OpenDataBridge.js';
+import AuthService from '../services/AuthService.js';
+import { LEGAL_TABS } from '../services/ComplianceService.js';
 import { TILE_STATE } from '../entity/FarmTile.js';
 import { getGameConfig, getCrop, getRecipe, getShopItem, getUnlocks, getPlacementConfig, getStallItemConfig } from '../data/ConfigLoader.js';
 import { isoParams, hitTile, hitTileAt } from '../utils/iso.js';
@@ -59,6 +63,7 @@ class InputSystem {
     this.state = state;
     this.renderer = renderer;
     this.ui = ui;
+    this.onAgeConfirm = null; // v0.90：适龄确认回调，由 Game 注入后推进授权链路
     this._harvestGuardUntil = 0; // 收获后弹窗抑制截止时间（Date.now() 毫秒）
     // 拖拽批量收获状态（Hay Day 划过即收）；与播种一致采用 pending→commit
     this._drag = {
@@ -552,8 +557,56 @@ class InputSystem {
    * @param {number} dx 设计坐标X
    * @param {number} dy 设计坐标Y
    */
+  /** 合规入口：打开协议面板并记录来源面板，关闭后原路返回 */
+  _openLegal(tab) {
+    const ui = this.ui;
+    ui._legalReturnPanel = ui.panel || null;
+    ui.legalTab = LEGAL_TABS.includes(tab) ? tab : LEGAL_TABS[0];
+    ui.panel = 'legal';
+  }
+
+  /** 合规入口：Tab 切换 / 关闭 / 点遮罩关闭；吞掉面板内其他点击 */
+  _handleLegalTap(dx, dy) {
+    const ui = this.ui;
+    const close = ui._legalClose;
+    if (close && pointInRect(dx, dy, close.x, close.y, close.w, close.h)) {
+      ui.panel = ui._legalReturnPanel || null;
+      ui._legalReturnPanel = null;
+      return;
+    }
+    for (const [key, rect] of Object.entries(ui._legalTabRects || {})) {
+      if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
+        ui.legalTab = key;
+        return;
+      }
+    }
+    const r = ui._legalRect;
+    if (r && !pointInRect(dx, dy, r.x, r.y, r.w, r.h)) {
+      ui.panel = ui._legalReturnPanel || null;
+      ui._legalReturnPanel = null;
+    }
+  }
+
   handleTap(dx, dy) {
     const ui = this.ui;
+    // v0.89：Loading 阶段不注册场景热区，这里再吞掉一切点击，防止加载期误触
+    if (ui.loading) return;
+    // 合规入口面板为顶层模态：可从适龄弹窗进入，返回后仍停在适龄弹窗
+    if (ui.panel === 'legal') { this._handleLegalTap(dx, dy); return; }
+    // v0.90：适龄确认弹窗为模态，吞掉窗外点击；
+    // 「实名认证引导」打开说明页，「已知悉，进入游戏」推进授权链路（规范 B-1）
+    if (ui.ageConfirm) {
+      const rr = ui._ageRealNameRect;
+      if (rr && pointInRect(dx, dy, rr.x, rr.y, rr.w, rr.h)) {
+        this._openLegal('realname');
+        return;
+      }
+      const r = ui._ageConfirmRect;
+      if (r && pointInRect(dx, dy, r.x, r.y, r.w, r.h)) {
+        this.onAgeConfirm?.();
+      }
+      return;
+    }
     const state = this.state;
     const cam = this._camera();
 
@@ -571,6 +624,15 @@ class InputSystem {
     if (state.social?.visiting) {
       const back = ui._friendSceneBackRect;
       if (back && pointInRect(dx, dy, back.x, back.y, back.w, back.h)) {
+        if (state.social.visiting.source === 'wechat') {
+          // v0.88：微信好友视图由开放域绘制，返回时切回好友列表而非自己农场
+          OpenDataBridge.showFriendsList();
+          state.social.visiting = null;
+          ui.panel = 'friends';
+          state.refreshFriends();
+          ui.toast = { text: '已回到好友列表', remaining: 1.4 };
+          return;
+        }
         state.leaveFriendFarm();
         ui.panel = null;
         ui.toast = { text: '已回到自己的农场', remaining: 1.4 };
@@ -725,6 +787,26 @@ class InputSystem {
         state.inviteFriend().then(r => { ui.toast = { text: r.msg, remaining: 2.4 }; });
         return;
       }
+      // v0.88：微信好友来自开放数据域，主域拿不到 openid，只能把「第几行」命令发进去
+      for (const [index, rect] of Object.entries(ui._wechatFriendRowRects || {})) {
+        if (!pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) continue;
+        if (OpenDataBridge.showFriendFarm(Number(index))) {
+          state.social.visiting = {
+            friendId: 'wx_' + index,
+            name: '微信好友',
+            avatar: '🌾',
+            level: 1,
+            title: '',
+            isSystem: false,
+            source: 'wechat',
+          };
+          ui.panel = null;
+          ui.toast = { text: '正在参观微信好友的农场', remaining: 1.5 };
+        } else {
+          ui.toast = { text: '微信好友数据暂不可用', remaining: 1.5 };
+        }
+        return;
+      }
       for (const [friendId, rect] of Object.entries(ui._friendRects || {})) {
         if (!pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) continue;
         state.visitFriend(friendId).then(r => {
@@ -877,6 +959,32 @@ class InputSystem {
       return;
     }
     if (ui.panel === 'player') {
+      // 合规入口：用户协议 / 隐私政策 / 实名引导（从玩家住房面板进入）
+      const legalRect = ui._playerLegalRect;
+      if (legalRect && pointInRect(dx, dy, legalRect.x, legalRect.y, legalRect.w, legalRect.h)) {
+        this._openLegal('agreement');
+        return;
+      }
+      // v0.88：微信头像昵称授权按钮（wx.createUserInfoButton 只能由用户点击触发）
+      const wxRect = ui._playerWxAuthRect;
+      if (wxRect && pointInRect(dx, dy, wxRect.x, wxRect.y, wxRect.w, wxRect.h)) {
+        const pos = this.renderer.designToScreen(wxRect.x, wxRect.y);
+        WxProfileService.requestAuthButton({
+          left: pos.left,
+          top: pos.top,
+          width: wxRect.w * pos.scale,
+          height: wxRect.h * pos.scale,
+        }, (profile) => {
+          AuthService.syncProfile({
+            nickName: profile.nickName,
+            avatar: profile.avatarUrl,
+            level: state.player.level,
+            title: state.player.levelTitle,
+          });
+          ui.toast = { text: '已获取微信头像昵称', remaining: 1.8 };
+        });
+        return;
+      }
       // v0.39：玩家信息面板的设置开关（热区由渲染层注册，与绘制同源）
       for (const [key, rect] of Object.entries(ui._playerSettingRects || {})) {
         if (pointInRect(dx, dy, rect.x, rect.y, rect.w, rect.h)) {
@@ -1446,6 +1554,11 @@ class InputSystem {
     let lastTouchAt = 0;
     let lastEndAt = 0; // v0.37：抑制重复 touchend 被「无起手状态」兜底分支误判为点击
     const GHOST_CLICK_WINDOW = 500; // ms
+
+    // v0.89 真机修复：wx.createCanvas() 返回的对象没有 addEventListener，
+    // 而小游戏环境又注入了 window——用 typeof window 判断会误入 DOM 分支直接抛
+    // "canvas.addEventListener is not a function"。能力检测必须落在 canvas 本身。
+    const hasDomEvents = typeof canvas.addEventListener === 'function';
     this._dispatch = (clientX, clientY) => {
       const p = toDesign(clientX, clientY);
       this.handleTap(p.x, p.y);
@@ -1789,7 +1902,7 @@ class InputSystem {
     };
 
     // ---------- 鼠标：成熟地起手=拖拽收获，种子卡片起手=拖出播种，其余拖动=平移 ----------
-    if (typeof window !== 'undefined') {
+    if (hasDomEvents && typeof window !== 'undefined') {
       canvas.addEventListener('mousedown', (e) => {
         if (Date.now() - lastTouchAt < GHOST_CLICK_WINDOW) return; // 丢弃触摸合成的点击
         if (e.button === 2) { this._cancelPlacement(); return; }   // 右键取消放置
@@ -1989,11 +2102,14 @@ class InputSystem {
       wxTouch.onTouchEnd((e) => routeTouch('wx', 'touchend', e));
       wxTouch.onTouchCancel((e) => routeTouch('wx', 'touchcancel', e));
     }
-    // canvas DOM 事件始终绑定：浏览器预览、自动化测试、以及 wx API 不派发的环境兜底
-    canvas.addEventListener('touchstart', (e) => routeTouch('dom', 'touchstart', e));
-    canvas.addEventListener('touchmove', (e) => routeTouch('dom', 'touchmove', e));
-    canvas.addEventListener('touchend', (e) => routeTouch('dom', 'touchend', e));
-    canvas.addEventListener('touchcancel', (e) => routeTouch('dom', 'touchcancel', e));
+    // canvas DOM 事件：浏览器预览、自动化测试、以及 wx API 不派发的环境兜底。
+    // 真机/开发者工具的 wx.createCanvas() 无此方法，必须跳过，触摸已由上面的 wx API 接管。
+    if (hasDomEvents) {
+      canvas.addEventListener('touchstart', (e) => routeTouch('dom', 'touchstart', e));
+      canvas.addEventListener('touchmove', (e) => routeTouch('dom', 'touchmove', e));
+      canvas.addEventListener('touchend', (e) => routeTouch('dom', 'touchend', e));
+      canvas.addEventListener('touchcancel', (e) => routeTouch('dom', 'touchcancel', e));
+    }
   }
 }
 
